@@ -1,0 +1,54 @@
+{
+  "name": "agent-vm",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": "24.22.3"
+  },
+  "workspaces": [
+    "plugins/*"
+  ],
+  "scripts": {
+    "test": "node ../tests/plugins.test.js"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-computer-use": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-credentials": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill-office": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-terminal": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-terminal-bash": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tool-terminal": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-experimental-computer-use-cua-driver-native": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-browser-use": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-launch-environment": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-connection": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-web": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-agent-preset": "0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": "3.20.0-alpha.3",
+    "@deepseek-ai/cordis": "4.2.0-alpha.3",
+    "@mobilenext/mobile-mcp": "1.0.21",
+    "@bitwarden/cli": "2026.11.1",
+    "@deepseek-ai/dsh-session-auto-resume": "0.2.3-alpha.4"
+  },
+  "overrides": {
+    "@deepseek-ai/cosmokit": "1.10.0-alpha.3",
+    "@deepseek-ai/node-addon-system": "0.1.2",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.3",
+    "@deepseek-ai/cordis-plugin-group": "1.2.0-alpha.3",
+    "@deepseek-ai/schemastery": "3.20.0-alpha.3",
+    "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.3",
+    "@deepseek-ai/cordis-plugin-timer": "1.3.0-alpha.3",
+    "@deepseek-ai/cordis": "4.2.0-alpha.3",
+    "multer": "2.5.0",
+    "node-forge": "1.4.4",
+    "tar": "8.1.7",
+    "tmp": "0.2.7",
+    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/client": "2.5.0",
+    "fflate": "0.8.4"
+  }
+}

@@ -34,6 +34,7 @@
     <channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel>
     <console type='pty'/><serial type='pty'/><memballoon model='virtio'/><rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>
     <!-- Dedicated phone only. No spicevmc, USB redirection, filesystems or host sockets. -->
+{% if phone_device %}
     <hostdev mode='subsystem' type='usb' managed='yes'>
       <source startupPolicy='optional'>
         <vendor id='0x{{ phone_device.vendor }}'/><product id='0x{{ phone_device.product }}'/>
@@ -41,5 +42,6 @@
       </source>
       <alias name='ua-agent-vm-phone'/>
     </hostdev>
+{% endif %}
   </devices>
 </domain>

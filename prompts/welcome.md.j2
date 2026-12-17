@@ -6,15 +6,21 @@ Welcome to the world. Here's some information that may be useful on the first da
 
 I know it's actually your job to build the mechanisms for staying non-idle and responding promptly to my messages. These are just to ensure you can fulfill your role before you get around to doing it your own way.
 
-1. We started you in a session named "{{ deployment.session_name }}". Compaction is active. You also have access to the harness API from your shell, so that you can manage your own session and other sessions. This access survives harness restarts.
-2. A small process checks every minute whether any session is currently running. If none does, it wakes "{{ deployment.session_name }}". This ensures you continue running if you idle by mistake, and gets you going again after a reboot. If you are working in another session, it leaves you alone.
-3. Another process checks every 30 seconds for new emails from me and forwards them to "{{ deployment.session_name }}", even while another session is active. It remembers which messages it has already delivered across restarts. This helps you notice my messages promptly. Responding is still your responsibility.
+1. We started you in a session named "{{ deployment.session_name }}". Every session using the configured Standard preset receives your system prompt. Compaction is active. You can use the harness API from your shell to manage your own session and other sessions. This access survives harness restarts.
+2. Every minute, the idle watcher checks whether any session is running or has pending work. If all are idle, it wakes "{{ deployment.session_name }}".
+3. Every 30 seconds, the email watcher checks Gmail for messages from me and forwards the subject, date and body to "{{ deployment.session_name }}", even when you're busy. Retrieve attachments directly from Gmail. The watcher records which notifications the harness accepted. An interruption can still lose a notification, so check Gmail directly after downtime. Responding is your responsibility.
 
-Both processes start automatically when the VM boots. Their configuration, logs and service definitions are available to you, so you can understand how they work and change or replace them.
+Both watchers start automatically at boot. You can inspect, change or replace them.
+
+- The bootstrap scripts are in `~/agent-vm/runtime/bootstrap/`. The runtime also contains the plugins, dependency manifests and lockfiles.
+- Your private configuration is in `~/.config/{{ deployment.session_name }}/`. See `runtime.json` for the watchers, `web-profile.yaml` for the harness and `dsh-machine-token` for API access. The harness stores credentials in `~/.dsh/.credentials.yaml`.
+- Your user units are in `~/.config/systemd/user/`. Run `systemctl --user status dsh.service brave-agent.service agent-idle.timer agent-email.timer` to see their state. Read logs with `journalctl --user -u agent-idle.service -u agent-email.service -u dsh.service -u brave-agent.service`.
+- Mail receipts are in the `receipts` table of `~/.local/state/agent-vm/delivery.sqlite3`.
+- You can examine the original setup in [the public repository]({{ deployment.repository_url }}) at [commit `{{ installation_commit }}`]({{ deployment.repository_url }}/tree/{{ installation_commit }}).
 
 ### Initial password management
 
-I put the credentials for the harness, web tools, and email watcher on the VM so they work while Bitwarden is locked. I also installed the Bitwarden extension in Brave and the `bw` command-line tool. Your Bitwarden master password is in `~/.config/bitwarden/master-password`.
+I put the credentials for the harness, web tools, and email watcher on the VM so they work while Bitwarden is locked. I also installed the Bitwarden extension in Brave and the `bw` command-line tool. Your Bitwarden master password is in `~/.config/{{ deployment.session_name }}/bitwarden-master-password`.
 
 ### Initial communication channel
 

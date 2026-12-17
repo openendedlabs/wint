@@ -1,7 +1,7 @@
 """Opt-in real definition/reprovision contract, with no guest ever started.
 
 LIBVIRT_INTEGRATION=1 uv run pytest tests/test_libvirt_integration.py -q
-Needs system libvirt access, python3-libvirt, and the pinned Ansible collections.
+Needs system libvirt access, python3-libvirt, and Ansible.
 Only uniquely named disposable definitions are created, updated and removed.
 No disk, network, USB device or inference service is started by this test.
 """
@@ -26,20 +26,19 @@ def test_actual_ansible_redefinition_preserves_all_uuids(settings, tmp_path):
     name = "agent-vm-retry-test-" + uuid.uuid4().hex[:8]
     settings["host"].update(vm_name=name, disk_dir=str(tmp_path / "unused-disk"))
     settings["network"].update(name=name, bridge="avt" + uuid.uuid4().hex[:6])
-    tasks = yaml.safe_load((ROOT / "ansible/roles/host/tasks/main.yaml").read_text())
+    tasks = yaml.safe_load((ROOT / "ansible/roles/host/tasks/configure.yaml").read_text())
     names = {
-        "Read existing libvirt identities before redefining resources",
         "Preserve the assigned filter, network and VM UUIDs",
         "Apply authoritative filter through libvirt lifecycle",
         "Define isolated NAT network",
         "Define VM with its filter and dedicated USB identity",
     }
-    tasks = [task for task in tasks if task["name"] in names]
+    tasks = [task for task in tasks if task.get("name") in names]
     assert len(tasks) == len(names)
     # Execute the real tasks outside the role without changing their behavior;
     # only resolve the role-relative template lookups for the temporary play.
     for task in tasks:
-        for module in ["ansible.builtin.command", "community.libvirt.virt_net", "community.libvirt.virt"]:
+        for module in ["ansible.builtin.command"]:
             for key, value in task.get(module, {}).items():
                 if isinstance(value, str):
                     for template in ["filter.xml.j2", "network.xml.j2", "domain.xml.j2"]:
@@ -53,6 +52,7 @@ def test_actual_ansible_redefinition_preserves_all_uuids(settings, tmp_path):
         "ANSIBLE_HOME": os.environ.get("ANSIBLE_HOME", str(tmp_path / "ansible-home")),
         "ANSIBLE_CONFIG": str(ROOT / "ansible/ansible.cfg"),
     }
+    plan = {"ids": {k: str(uuid.uuid4()) for k in ("domain", "network", "filter")}}
     protected = ["10.0.0.0/8"]
 
     def apply():
@@ -67,6 +67,7 @@ def test_actual_ansible_redefinition_preserves_all_uuids(settings, tmp_path):
                         "vars": {
                             "ansible_python_interpreter": "/usr/bin/python3",
                             "settings": settings,
+                            "plan": plan,
                             "phone_device": dict(vendor="18d1", product="4ee7", bus=3, device=3),
                             "protected_cidrs": protected,
                         },

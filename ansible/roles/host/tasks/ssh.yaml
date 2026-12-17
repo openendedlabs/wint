@@ -1,0 +1,81 @@
+- name: Inspect the owner's supported SSH key exchange algorithms
+  become: false
+  ansible.builtin.command: ssh -Q kex
+  register: owner_kex
+  changed_when: false
+
+- name: Require the configured hybrid without a classical-only fallback
+  ansible.builtin.assert:
+    that: ssh_hybrids | intersect(owner_kex.stdout_lines) | length > 0
+    fail_msg: The controller's OpenSSH must support the configured post-quantum hybrid.
+
+- name: Inspect the dedicated controller key directory
+  become: false
+  ansible.builtin.stat:
+    path: "{{ settings.host.ssh_private_key | dirname }}"
+  register: owner_key_directory
+
+- name: Create a private key directory if absent
+  become: false
+  ansible.builtin.file:
+    path: "{{ settings.host.ssh_private_key | dirname }}"
+    state: directory
+    mode: '0700'
+  when: not owner_key_directory.stat.exists
+
+- name: Inspect both files before generating the dedicated key
+  become: false
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: ['{{ settings.host.ssh_private_key }}', '{{ settings.host.ssh_public_key_file }}']
+  register: owner_key_files
+
+- name: Refuse to overwrite an orphaned public key
+  ansible.builtin.assert:
+    that: owner_key_files.results[0].stat.exists or not owner_key_files.results[1].stat.exists
+    fail_msg: A public key exists without its private key; choose a fresh dedicated key path.
+
+- name: Generate the dedicated owner P-384 key only if absent
+  become: false
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ecdsa, -b, '384', -N, '', -C, '{{ settings.host.vm_name }} owner', -f, '{{ settings.host.ssh_private_key }}']
+    creates: "{{ settings.host.ssh_private_key }}"
+  no_log: true
+
+- name: Keep the dedicated private key owner-readable only
+  become: false
+  ansible.builtin.file:
+    path: "{{ settings.host.ssh_private_key }}"
+    mode: '0600'
+
+- name: Validate the provided owner public key with OpenSSH
+  become: false
+  ansible.builtin.command:
+    argv: [ssh-keygen, -l, -f, '{{ settings.host.ssh_public_key_file }}']
+  register: owner_key_info
+  changed_when: false
+
+- name: Inspect the private key's public fingerprint without unlocking it
+  become: false
+  # With a normal filename ssh-keygen prefers an adjacent .pub file, hiding a
+  # mismatched pair. Redirection forces it to parse the private file's public
+  # header; the private bytes stay local and never enter Ansible arguments/logs.
+  ansible.builtin.shell:
+    cmd: 'ssh-keygen -l -f /dev/stdin < {{ settings.host.ssh_private_key | quote }}'
+  register: owner_private_key_info
+  changed_when: false
+
+- name: Reject a different curve or authentication algorithm
+  ansible.builtin.assert:
+    that:
+      - owner_key_info.stdout.split()[0] == '384'
+      - owner_key_info.stdout.split()[1] == owner_private_key_info.stdout.split()[1]
+      - "lookup('ansible.builtin.file', settings.host.ssh_public_key_file).split()[0] == ssh_auth_algorithm"
+    fail_msg: Supply a dedicated ECDSA P-384 key pair; existing keys are never overwritten.
+
+- name: Install the owner's VM-specific SSH client configuration
+  become: false
+  ansible.builtin.template:
+    src: ssh-client.conf.j2
+    dest: "{{ settings.host.ssh_private_key }}.config"
+    mode: '0600'

@@ -1,68 +1,88 @@
 # Architecture
 
-The Framework owns the boundary. The Ubuntu 26.04 guest owns its environment:
-the agent has sudo, can inspect its services and logs, and can change its working
-methods. Ansible supplies the starting environment rather than a second agent
-framework. The source repository is separate from original specifications,
-personal inputs, archives, runtime state and VM storage.
+## Framework
 
-The VM has configurable defaults of 11 GiB RAM, four CPUs and a 100 GiB sparse
-standalone disk. Xfce on Xorg keeps the desktop visible through a local SPICE
-socket. Brave uses one persistent profile for both desktop use and CDP. Neither
-DSH nor CDP binds outside loopback. Ordinary owner SSH supplies terminal access;
-the DSH browser opens inside the desktop. There is no host-folder, clipboard,
-USB-redirection or host-control socket sharing. The owner chooses when to run
-the VM; domain autostart is disabled.
+The host role manages a single libvirt deployment. It owns NoCloud, QEMU Guest
+Agent, SSH enrollment, phone assignment, network policy and disk backups. Defaults
+are 11 GiB RAM, 12 vCPUs and a standalone sparse 250 GiB qcow2 disk. Domain
+autostart stays disabled. The deployment reserves UUIDs and records applied
+hardware in a root-private ownership file. A matching name alone cannot authorize
+replacement or removal.
 
-SSH uses a dedicated P-384 owner key and a guest-generated P-384 host key as an
-interim classical authentication policy. Both endpoints require the supported
-SNTRUP/X25519 hybrid key exchange for session confidentiality. The controller
-enrolls the public host key through QEMU Guest Agent before connecting. First
-boot and later provisioning share one SSH policy; no weaker algorithm fallback
-is enabled. This does not make the P-384 signatures post-quantum signatures.
+An isolated NAT network admits gateway ARP, DHCP and DNS, owner-initiated SSH,
+return traffic and public IPv4 egress. The NIC filter denies IPv6, unsolicited
+inbound connections, special destinations, host addresses, local and VPN routes,
+and configured public management or hairpin addresses. Refresh it when topology
+changes. A router's public management address needs explicit configuration.
 
-A dedicated NAT network has one guest and one authoritative libvirt NIC filter.
-It admits gateway ARP/DHCP/DNS, Framework-initiated SSH, return traffic, and
-guest-initiated public IPv4 traffic. Its protected destination set combines
-standard special-purpose ranges, discovered host addresses/local routes and
-explicit deployment topology. IPv6 and unsolicited inbound traffic are denied.
-The policy lives outside the sudo-capable guest. Reapply it after topology
-changes; public router management/hairpin addresses belong in the same set.
-A public endpoint cannot be identified as a router merely from its IP address,
-so router configuration still needs inspection. Disable public management if
-it defeats the intended boundary.
+Only the recorded phone serial is eligible. A udev rule triggers a oneshot that
+checks the device again, rejects USB networking and updates the USB assignment
+without starting the VM. The phone needs its own isolated Wi-Fi and guest ADB
+authorization. The VM filter cannot protect the phone's separate network path.
 
-Only the phone matching the recorded USB serial is assigned. ADB uses a guest
-key and needs authorization on the phone. A host udev-triggered oneshot refreshes
-that phone's libvirt assignment after its USB address changes; it never starts
-a stopped VM. The phone's independent Wi-Fi path
-requires router-side guest/client isolation and blocked management on both
-IPv4 and IPv6. USB tethering must stay disabled and be checked during acceptance.
-The VM NIC filter cannot enforce the phone's separate network path.
+The owner and Ansible use the same dedicated P-384 key. NoCloud generates a
+P-384 host key in the guest. The controller reads the public key through QEMU
+Guest Agent before enforcing strict SSH verification. The client offers only
+supported [OpenSSH hybrids](https://www.openssh.org/pq.html) from the ML-KEM
+and SNTRUP761 X25519 families. Authentication signatures remain classical.
+SSH admits only the owner. Both accounts have sudo, so the separation identifies
+ordinary activity and provides no security boundary between administrators.
 
-DSH 0.2.3-alpha.4 is pinned with compatible Cordis dependencies. The deployment
-extends its Standard Web preset, retaining its session storage, compaction,
-coding/image/document tools and terminal backend. The machine-auth plugin only
-recognizes one persistent owner credential; DSH owns API access and session
-execution. Crawl4AI runs locally in a bounded subprocess. Hosted Kagi extraction
-is a separate callable tool. Brave Search is maintained as a vendored plugin
-with its original license and local review, without an upstream runtime dependency.
+## Guest
 
-Credentials and rendered prompts live in private guest configuration outside
-the source tree. The four startup credential files let DSH and mail polling run
-while Bitwarden is locked. The vault retains the authoritative account credentials;
-provisioning does not move the Workspace password from its existing vault item.
-Files owned by the agent cannot hide secrets from that agent's Linux account;
-the prompt and terminal workflow must keep plaintext secrets out of model context.
+The Wint role starts with verified owner SSH, sudo and Python. It upgrades
+Ubuntu packages once, checks automated security updates, sets up Wint's local
+account and installs the runtime. Wint controls the Xorg desktop and user
+services. SPICE uses a local Unix socket with clipboard and file transfer off.
+Brave uses one persistent profile. CDP and DSH listen on loopback only. No host
+folders, USB redirection or shared clipboard are configured.
 
-Two guest-user timers are initial conveniences: one checks activity each minute,
-and one forwards primary-human mail every thirty seconds. DSH's durable input
-identities plus small delivery receipts handle retries. The agent can disable
-or replace these services, and reprovision preserves intentional disabling.
+Every Standard session receives the private system prompt. Composition reads
+the installed upstream preset and retains compaction, document, image and
+coding tools. The machine-auth plugin gives a local token holder owner access
+to the DSH API. Brave Search resolves its credential per call, Crawl4AI runs
+locally, and Kagi extraction sends requested URLs to a separate hosted service.
+Wint can read its own secrets. Avoid printing credentials in tool output.
 
-The Framework schedules daily, weekly and monthly backups. Each schedule holds
-one verified independent disk copy plus restoration configuration. Libvirt's
-live backup API establishes a filesystem-consistent point through QEMU Guest
-Agent, then the VM keeps running while the copy completes. Stopped guests stay
-stopped. A verified replacement is published atomically; failure preserves the
-previous copy. Restore boots saved disk state, without processes or RAM.
+The Pi adapter replaces the Fireworks catalog with the configured model. The
+[1214 model](https://fireworks.ai/models/deepseek-ai/deepseek-v4p1-flash-1214)
+uses a 1,040,000-token context, a 65,536-token output cap and high reasoning by
+default. Review these settings when changing the model ID. DSH keeps history
+locally and sends relevant history and inline images through
+[Messages](https://docs.fireworks.ai/tools-sdks/anthropic-compatibility.md).
+Message threads are disabled. The integration test checks the request path,
+streaming, tool result, image encoding, history replay and compaction.
+[Fireworks' retention policy](https://fireworks.ai/blog/what-zero-data-retention-means-at-fireworks)
+allows account-specific prefix hashes and key-value caches for up to 24 hours
+and retains operational metadata. Separate uploads would need their own review.
+
+## Activation and delivery
+
+Activation verifies the designated Standard session, submits the welcome with
+a stable request ID, waits for acceptance, enables both user timers, then
+records completion. DSH's native resumption handles ordinary boots. The idle
+timer checks every minute for running sessions, pending input and cold inboxes.
+Every 30 seconds the email timer checks the owner's mail and steers the
+designated session even when busy. A local lock serializes the two timers.
+
+IMAP UIDs locate messages. The mailbox and full unsigned decimal
+[Gmail message ID](https://developers.google.com/workspace/gmail/imap/imap-extensions)
+identify each DSH request and SQLite receipt across UID changes. A receipt means
+DSH acknowledged the request. Processing and durable storage can happen later.
+
+In synthetic Node 24.22.3 tests on unmodified DSH 0.2.3-alpha.4, a welcome
+reached inference once. With the stream held open, two sends of the same
+steering ID produced one queued item. After SIGTERM the email produced no
+user message, even after retrying that ID. After an immediate SIGKILL the email
+was absent on restart and a same-ID retry produced one message in the observed
+run. Timing affects persistence. A watcher that already committed acceptance
+will skip the message. Check Gmail itself after interruptions.
+
+## Recovery
+
+Host timers maintain one verified independent disk per schedule. Live backups
+use a brief guest filesystem freeze around libvirt backup start. Stopped
+backups never start the domain. Atomic replacement preserves the previous
+copy on verification failure. Inspection opens only the retained disk in a
+read-only libguestfs appliance. Return to service is a separate operation.
+Backups contain credentials and omit RAM and running processes.

@@ -1,0 +1,47 @@
+- name: Verify the session is the one provisioned
+  ansible.builtin.command: cat /var/lib/agent-vm/installed
+  register: installed_session
+  changed_when: false
+  failed_when: installed_session.rc != 0 or installed_session.stdout != deployment.session_name
+
+- name: Check for completed activation
+  ansible.builtin.stat:
+    path: /var/lib/agent-vm/activated
+  register: activated
+
+- name: Complete any interrupted activation
+  when: not activated.stat.exists
+  block:
+    - name: Look up Wint's user manager
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ deployment.unix_user }}"
+
+    - name: Ensure Standard session and wait for welcome acceptance
+      become_user: "{{ deployment.unix_user }}"
+      ansible.builtin.command:
+        argv: ["{{ guest_source }}/.venv/bin/python", -m, bootstrap.activate]
+        chdir: "{{ guest_source }}"
+      environment:
+        AGENT_VM_CONFIG: "{{ guest_config }}/runtime.json"
+      register: welcome
+      retries: 5
+      delay: 5
+      until: welcome.rc == 0
+
+    - name: Enable both watchdogs after acceptance
+      become_user: "{{ deployment.unix_user }}"
+      ansible.builtin.systemd_service:
+        scope: user
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+      loop: [agent-idle.timer, agent-email.timer]
+
+    - name: Record completion only after both timers start
+      ansible.builtin.copy:
+        content: "Activated\n"
+        dest: /var/lib/agent-vm/activated
+        mode: '0600'

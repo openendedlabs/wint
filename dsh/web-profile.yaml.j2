@@ -1,0 +1,33 @@
+{# JSON is valid YAML. All keys are references; private prompt is read by compose.py. #}
+{{ {
+  '_kagi_package': guest_source + '/plugins/kagi-extract/index.js',
+  'patch': [
+    {'id': 'agent-default-model', 'config': {'provider': settings.model.provider, 'model': settings.model.id}},
+    {'id': 'llm-pi-ai', 'config': {'providers': {'fireworks': {
+      'apiKeyEnv': 'FIREWORKS_API_KEY',
+      'api': 'anthropic-messages',
+      'baseURL': 'https://api.fireworks.ai/inference',
+      'compat': {'supportsMessageThreads': false},
+      'reasoning': 'high',
+      'models': [{
+        'id': settings.model.id, 'input': ['text', 'image'],
+        'contextWindow': 1040000, 'maxTokens': 65536,
+        'reasoningEfforts': {'off': none, 'high': 'high'}
+      }]
+    }}}},
+    {'id': 'web', 'config': {'searchProvider': 'brave-search', 'fetchProvider': 'crawl4ai'}},
+    {'insert': [
+      {'id': 'machine-auth', 'name': guest_source + '/plugins/machine-auth/index.js', 'config': {'tokenFile': guest_config + '/dsh-machine-token'}},
+      {'id': 'brave-search', 'name': guest_source + '/plugins/brave-search/index.js'},
+      {'id': 'crawl4ai', 'name': guest_source + '/plugins/crawl4ai/index.js', 'config': {'python': guest_source + '/.venv/bin/python'}},
+      {'id': 'session-auto-resume', 'name': '@deepseek-ai/dsh-session-auto-resume', 'config': {'policy': 'resume', 'unsettledPolicy': 'resume', 'concurrency': 1}},
+      {'id': 'terminals', 'name': '@deepseek-ai/dsh-terminal'},
+      {'id': 'terminal-bash', 'name': '@deepseek-ai/dsh-terminal-bash'},
+      {'id': 'computer-use', 'name': '@deepseek-ai/dsh-computer-use'},
+      {'id': 'cua-driver', 'name': guest_source + '/node_modules/@deepseek-ai/dsh-experimental-computer-use-cua-driver-native/lib/index.js'},
+      {'id': 'browser-use', 'name': guest_source + '/node_modules/@deepseek-ai/dsh-browser-use/lib/index.js'},
+      {'id': 'brave-control', 'name': guest_source + '/node_modules/@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp/lib/index.js', 'config': {'mode': 'attach', 'endpoint': 'http://127.0.0.1:9222'}}
+    ]},
+    {'id': 'mcp-manager', 'config': {'servers': {'phone': {'transport': 'stdio', 'command': guest_source + '/node_modules/.bin/mcp-server-mobile', 'args': []}}}}
+  ]
+} | to_nice_json }}

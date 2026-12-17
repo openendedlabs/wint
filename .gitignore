@@ -17,3 +17,9 @@ __pycache__/
 .pytest_cache/
 
 .ruff_cache/
+*.save
+.credentials.yaml
+web-profile.yaml
+runtime.json
+delivery.sqlite3*
+*.known_hosts

@@ -1,0 +1,4 @@
+- name: Validate the private deployment before making changes
+  ansible.builtin.set_fact:
+    settings: "{{ lookup('ansible.builtin.file', private_file) | from_yaml | validate_deployment }}"
+  no_log: true

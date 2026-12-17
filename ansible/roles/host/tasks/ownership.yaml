@@ -1,0 +1,17 @@
+- name: Verify resource ownership, power state and restart requirements
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "{{ lookup('ansible.builtin.file', role_path + '/files/lifecycle.py') }}"]
+    expand_argument_vars: false
+    stdin: >-
+      {{ {'mode': host_operation, 'host': settings.host, 'network': settings.network,
+          'scope': teardown_scope | default(''), 'choice': disk_action | default(''),
+          'templates': lookup('ansible.builtin.file', role_path + '/templates/domain.xml.j2',
+                               role_path + '/templates/network.xml.j2') | hash('sha256')} | to_json }}
+  register: ownership
+  when: not ansible_check_mode
+  changed_when: host_operation in ['record', 'installed', 'teardown']
+
+- name: Use only project-owned UUIDs and the checked power state
+  ansible.builtin.set_fact:
+    plan: "{{ ownership.stdout | from_json }}"
+  when: not ansible_check_mode

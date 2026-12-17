@@ -16,7 +16,9 @@ vault:
   owner_managed_folder: null
   self_managed_folder: null
 deployment:
-  unix_user: null
+  owner_user: null  # Owner SSH and Ansible login
+  unix_user: null   # Separate desktop and runtime account
+  repository_url: null  # https://github.com/OWNER/REPOSITORY
   session_name: null
   timezone: null
 
@@ -24,11 +26,11 @@ deployment:
 host:
   vm_name: agent-vm
   memory_mib: 11264
-  vcpus: 4
-  disk_gib: 100
+  vcpus: 12
+  disk_gib: 250
   disk_dir: null
-  cloud_image_url: null             # Ubuntu 26.04 amd64 .img
-  cloud_image_sha256: null          # Verify signed SHA256SUMS before supplying
+  cloud_image_url: https://cloud-images.ubuntu.com/releases/resolute/release-20261129/ubuntu-26.04-server-cloudimg-amd64.img
+  cloud_image_sha256: 28e6cfe70a195c262710462f8047639f7948b48adcb4a3f1417fe1a53850ab6d
   # Dedicated ECDSA P-384 pair outside sync storage. Provisioning generates it
   # if absent, never overwrites an existing key, and keeps private mode 0600.
   ssh_private_key: null
@@ -50,6 +52,9 @@ backup:
   daily: '*-*-* 03:15:00'
   weekly: 'Sun *-*-* 04:15:00'
   monthly: '*-*-01 05:15:00'
+model:
+  provider: fireworks
+  id: accounts/fireworks/models/deepseek-v4p1-flash-1214
 # No model call or mail forwarding until physical isolation and tools pass.
 activation:
   verified: false

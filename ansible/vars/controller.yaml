@@ -1,0 +1,3 @@
+ansible_python_interpreter: /usr/bin/python3
+source_root: "{{ playbook_dir | dirname }}"
+private_file: "{{ playbook_dir }}/../../deployment.local.yaml"

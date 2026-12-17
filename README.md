@@ -1,25 +1,31 @@
 # Agent VM
 
-An independent source repository for a persistent DSH agent on Ubuntu 26.04,
-with Ansible provisioning, an Xorg/SPICE desktop, dedicated Android phone,
-two editable watchdogs, and three rotating full-disk backups.
+Provision one Ubuntu 26.04 amd64 VM on the Framework. The host manages virtual
+hardware, network isolation, the dedicated Android phone and rotating disk
+backups. Wint owns the Xfce desktop, DSH Standard profile and editable watchdogs
+after one-time activation.
 
-Read [operations](docs/operations.md) to provision, access, stop, update or
-recover it, and [architecture](docs/architecture.md) for boundaries and decisions.
-Use [deployment.example.yaml](deployment.example.yaml) for a private deployment
-outside this repository. All identity inputs are required. The supplied prompts
-remain behaviorally unchanged; later prompt changes need explicit approval.
+Start with [operations](docs/operations.md) and a private copy of
+[deployment.example.yaml](deployment.example.yaml) outside this checkout.
+[Architecture](docs/architecture.md) covers the trust boundaries and delivery
+limitations. [Suspend trials](docs/suspend-trials.md) must precede a temporary
+stop helper. Use ordinary shutdown until then.
+
+## Development
+
+Use Python 3.12 and Node 24.22.3. The root Python project supplies Ansible and
+tests. The guest receives only the committed `runtime/` tree and rendered
+private configuration. Keep secrets, profiles, images and backups outside Git.
 
 ```sh
 uv sync --locked --group test --python 3.12
+npm --prefix runtime ci --ignore-scripts
+npm --prefix runtime test
 uv run pytest -q
-npm ci --ignore-scripts
-npm test
-DSH_INTEGRATION=1 uv run pytest -q tests/test_dsh_integration.py
+DSH_INTEGRATION=1 uv run pytest -qs tests/test_dsh_integration.py
 ```
 
-Node 24.22.3 is required. The integration test starts real pinned DSH and local
-scripted inference using synthetic credentials. Physical acceptance tests are
-separately opt-in; a successful unit run does not certify the VM/phone boundary.
-No runtime credential, personal deployment input, rendered prompt, VM image,
-or backup belongs in this repository. `../.env` is parsed as data, never sourced.
+The DSH tests run unmodified upstream code against a local scripted Messages
+endpoint. They use synthetic inputs and credentials. See
+[dependency maintenance](docs/dependencies.md) for override rationale and
+[operations](docs/operations.md) for physical acceptance and separate activation.

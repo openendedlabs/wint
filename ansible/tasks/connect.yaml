@@ -1,0 +1,11 @@
+- name: Connect only as the owner through the enrolled SSH configuration
+  ansible.builtin.add_host:
+    name: agent_guest
+    ansible_host: "{{ settings.network.guest_ip }}"
+    ansible_user: "{{ settings.deployment.owner_user }}"
+    ansible_ssh_private_key_file: "{{ settings.host.ssh_private_key }}"
+    ansible_ssh_common_args: "-F {{ (settings.host.ssh_private_key + '.config') | quote }}"
+    ansible_ssh_args: '-C -o ControlMaster=no -o ControlPath=none'
+    settings: "{{ settings }}"
+    source_root: "{{ source_root }}"
+    installation_commit: "{{ revision.stdout | default('') }}"

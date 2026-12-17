@@ -9,7 +9,7 @@ import pytest
 
 from conftest import ROOT
 
-directory = ROOT / "ansible/roles/host/files"
+directory = ROOT / "host"
 spec = importlib.util.spec_from_file_location("discover", directory / "discover.py")
 discovery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(discovery)
@@ -131,3 +131,14 @@ def test_stop_during_detach_never_restarts_or_attaches():
     conn = Connection(domain)
     assert module.reconcile(conn, CONFIG, PHONE, NATIVE) == {"changed": True, "live": False}
     assert domain.calls == ["detach"]
+
+
+def test_phone_rejects_reused_domain_name():
+    from unittest.mock import Mock
+
+    conn = Mock()
+    domain = conn.lookupByName.return_value
+    domain.UUIDString.return_value = "other"
+    with pytest.raises(RuntimeError, match="identity"):
+        module.reconcile(conn, dict(CONFIG, vm_uuid="reserved"), PHONE, NATIVE)
+    domain.attachDeviceFlags.assert_not_called()

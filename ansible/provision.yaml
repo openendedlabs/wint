@@ -1,0 +1,44 @@
+---
+- name: Create the Framework VM and enroll its host key
+  hosts: localhost
+  connection: local
+  vars_files: [vars/controller.yaml, vars/ssh.yaml]
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yaml
+    - name: Identify the exact source for the welcome note
+      ansible.builtin.command: git -C {{ source_root | quote }} rev-parse HEAD
+      register: revision
+      changed_when: false
+    - name: Require a committed installation so the welcome link is accurate
+      ansible.builtin.command: git -C {{ source_root | quote }} status --porcelain
+      register: checkout
+      changed_when: false
+      failed_when: checkout.rc != 0 or checkout.stdout != ''
+    - ansible.builtin.import_role:
+        name: host
+      become: true
+    - ansible.builtin.import_tasks: tasks/connect.yaml
+
+- name: Finish first boot and install Wint for acceptance
+  hosts: agent_guest
+  become: true
+  tasks:
+    - ansible.builtin.import_role:
+        name: host
+        tasks_from: first-boot
+    - ansible.builtin.import_role:
+        name: wint
+
+- name: Close the initial installation on the Framework
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars/controller.yaml]
+  tasks:
+    - ansible.builtin.import_role:
+        name: host
+        tasks_from: ownership
+      vars:
+        host_operation: installed
+      become: true
+      when: hostvars['agent_guest'].installation_complete | default(false)

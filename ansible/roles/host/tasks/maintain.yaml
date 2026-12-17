@@ -1,0 +1,12 @@
+- ansible.builtin.import_tasks: ownership.yaml
+  vars:
+    host_operation: maintain
+- name: Explain cold configuration changes before applying them
+  ansible.builtin.debug:
+    msg: "Changes effective on the next boot: {{ plan.changes | join(', ') }}"
+  when: plan.changes | length > 0
+- ansible.builtin.import_tasks: capacity.yaml
+  when: not plan.active
+- ansible.builtin.import_tasks: configure.yaml
+  vars:
+    allow_absent_phone: true

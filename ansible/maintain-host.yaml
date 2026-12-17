@@ -1,0 +1,12 @@
+---
+- name: Framework host maintain
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars/controller.yaml, vars/ssh.yaml]
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yaml
+    - ansible.builtin.import_role:
+        name: host
+        tasks_from: maintain
+      become: true

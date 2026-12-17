@@ -1,0 +1,21 @@
+---
+- name: Confirm acceptance before connecting
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files: [vars/controller.yaml]
+  tasks:
+    - ansible.builtin.import_tasks: tasks/settings.yaml
+    - ansible.builtin.assert:
+        that: settings.activation.verified is true
+        fail_msg: Complete acceptance and set activation.verified to true.
+    - ansible.builtin.import_tasks: tasks/connect.yaml
+
+- name: Activate the accepted installation once
+  hosts: agent_guest
+  gather_facts: false
+  become: true
+  tasks:
+    - ansible.builtin.import_role:
+        name: wint
+        tasks_from: activate

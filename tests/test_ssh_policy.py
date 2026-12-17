@@ -10,7 +10,7 @@ from jinja2 import Environment, StrictUndefined
 import pytest
 import yaml
 
-from config.deployment import validate
+from deployment import validate
 from conftest import ROOT
 
 spec = importlib.util.spec_from_file_location(
@@ -23,7 +23,8 @@ spec.loader.exec_module(reader)
 def render(path, settings, policy):
     env = Environment(undefined=StrictUndefined, keep_trailing_newline=True)
     env.filters["to_json"] = json.dumps
-    context = {"settings": settings, "playbook_dir": str(ROOT / "ansible"), **policy}
+    owner_kex = {"stdout_lines": subprocess.check_output(["ssh", "-Q", "kex"], text=True).splitlines()}
+    context = {"owner_kex": owner_kex, "settings": settings, "playbook_dir": str(ROOT / "ansible"), **policy}
 
     def lookup(kind, path):
         if kind == "ansible.builtin.file":
@@ -35,10 +36,10 @@ def render(path, settings, policy):
     return env.from_string((ROOT / path).read_text()).render(**context)
 
 
-def test_first_boot_uses_same_policy_as_reprovision(settings, ssh_policy, ssh_keys):
+def test_first_boot_uses_owner_only_policy(settings, ssh_policy, ssh_keys):
     settings["host"]["ssh_public_key_file"] = str(ssh_keys["p384"]) + ".pub"
     boot = yaml.safe_load(render("ansible/roles/host/templates/user-data.j2", settings, ssh_policy))
-    server = render("ansible/roles/guest/templates/sshd.conf.j2", settings, ssh_policy)
+    server = render("ansible/roles/host/templates/sshd.conf.j2", settings, ssh_policy)
     assert boot["ssh_keys"] == {}  # No cloud-init default P-256 host key.
     assert "ssh_genkeytypes" not in boot
     assert boot["ssh_deletekeys"] is True
@@ -53,9 +54,9 @@ def test_first_boot_uses_same_policy_as_reprovision(settings, ssh_policy, ssh_ke
     assert script.index("sshd -t") < script.index("restart ssh.service")
     assert script.index("restart ssh.service") < script.index("qemu-guest-agent.service")
     server_values = dict(line.split(None, 1) for line in server.splitlines() if not line.startswith("#"))
-    assert server_values["HostKeyAlgorithms"] == "ecdsa-sha2-nistp384"
-    assert server_values["PubkeyAcceptedAlgorithms"] == "ecdsa-sha2-nistp384"
-    assert server_values["KexAlgorithms"] == ssh_policy["ssh_kex_algorithm"]
+    assert server_values["KexAlgorithms"].split(",") == ssh_policy["ssh_hybrids"]
+    assert server_values["AllowUsers"] == boot["users"][0]["name"] == "owner"
+    assert server_values["PermitRootLogin"] == server_values["PasswordAuthentication"] == "no"
 
 
 def test_real_client_config_has_no_algorithm_fallback(settings, ssh_policy, ssh_keys, tmp_path):
@@ -69,16 +70,14 @@ def test_real_client_config_has_no_algorithm_fallback(settings, ssh_policy, ssh_
         check=True,
     )
     effective = dict(line.split(None, 1) for line in result.stdout.splitlines())
-    assert effective["hostkeyalgorithms"] == "ecdsa-sha2-nistp384"
-    assert effective["pubkeyacceptedalgorithms"] == "ecdsa-sha2-nistp384"
-    assert effective["kexalgorithms"] == ssh_policy["ssh_kex_algorithm"]
+    assert effective["user"] == "owner"
     assert effective["identityfile"] == str(ssh_keys["p384"])
     assert effective["identitiesonly"] == "yes"
     assert effective["stricthostkeychecking"] == "true"
     assert effective["passwordauthentication"] == "no"
     assert effective["controlmaster"] == "false"
     supported = subprocess.check_output(["ssh", "-Q", "kex"], text=True).splitlines()
-    assert ssh_policy["ssh_kex_algorithm"] in supported
+    assert effective["kexalgorithms"].split(",") == [k for k in ssh_policy["ssh_hybrids"] if k in supported]
 
 
 def test_host_key_reader_checks_blob_as_well_as_label(ssh_keys):

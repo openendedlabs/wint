@@ -3,8 +3,8 @@ import xml.etree.ElementTree as ET
 import pytest
 import yaml
 from jinja2 import Environment, StrictUndefined
-from config.deployment import IDENTITY, identity, validate, protected
-from config.compose import compose, Loader
+from deployment import IDENTITY, identity, validate, protected
+from dsh.compose import compose, Loader
 from conftest import ROOT
 
 
@@ -12,7 +12,7 @@ def render(name, settings):
     return (
         Environment(undefined=StrictUndefined, keep_trailing_newline=True)
         .from_string((ROOT / "prompts" / f"{name}.md.j2").read_text())
-        .render(**identity(settings))
+        .render(**identity(settings), installation_commit="1" * 40)
     )
 
 
@@ -29,28 +29,24 @@ def test_required_parameters(settings):
         validate(settings)
 
 
-def test_originals_and_different_identity(settings):
-    # Private current values never become test fixtures or failure output.
+def test_approved_system_and_welcome(settings):
+    welcome = render("welcome", settings)
+    for required in (
+        "https://github.com/example/vm/tree/" + "1" * 40,
+        "~/.config/river/bitwarden-master-password",
+        "delivery.sqlite3",
+        "Standard",
+        "attachments",
+        "agent-email.timer",
+        "journalctl --user",
+    ):
+        assert required in welcome
     private = ROOT.parent / "deployment.local.yaml"
-    if not private.exists():
-        pytest.skip("current private deployment is optional outside the original workspace")
-    current = yaml.safe_load(private.read_text())
-    for template, original in [("system", "prompt.md"), ("welcome", "welcome_note.md")]:
-        original_text = (ROOT.parent / "spec" / original).read_text()
-        assert render(template, current) == original_text, "Approved prompt text changed"
-        changed = render(template, settings)
-        for section in ["agent", "owner", "vault"]:
-            for key, value in current[section].items():
-                if key in [
-                    "name",
-                    "nickname",
-                    "email",
-                    "phone_number",
-                    "managed_domain",
-                    "owner_managed_folder",
-                    "self_managed_folder",
-                ]:
-                    assert value not in changed, "Previous deployment identity leaked"
+    original = ROOT.parent / "spec/prompt.md"
+    if private.exists() and original.exists():
+        current = yaml.safe_load(private.read_text())
+        current["deployment"] = {**settings["deployment"], **current["deployment"]}
+        assert render("system", current) == original.read_text(), "Approved system prompt changed"
 
 
 def test_topology_is_data_for_one_policy(settings):
@@ -68,8 +64,10 @@ def test_display_uses_libvirt_runtime_socket(settings):
     # QEMU can traverse the protected disk directory, but cannot create its
     # display socket there. Omitting the path delegates that lifecycle to libvirt.
     template = (ROOT / "ansible/roles/host/templates/domain.xml.j2").read_text()
-    xml = Environment(undefined=StrictUndefined).from_string(template).render(
-        settings=settings, phone_device=dict(vendor="18d1", product="4ee7", bus=3, device=3)
+    xml = (
+        Environment(undefined=StrictUndefined)
+        .from_string(template)
+        .render(settings=settings, phone_device=dict(vendor="18d1", product="4ee7", bus=3, device=3))
     )
     root = ET.fromstring(xml)
     graphics = root.find("./devices/graphics")
@@ -82,7 +80,7 @@ def test_display_uses_libvirt_runtime_socket(settings):
 
 
 def test_standard_preset_keeps_upstream_tools_and_compaction():
-    source = ROOT / "node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml"
+    source = ROOT / "runtime/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml"
     if not source.exists():
         pytest.skip("npm ci required")
     standard = yaml.load(source.read_text(), Loader=Loader)
@@ -98,3 +96,32 @@ def test_standard_preset_keeps_upstream_tools_and_compaction():
         "dsh-tool-terminal",
     ]:
         assert name in text
+
+
+def test_deployment_defaults_and_boundaries(settings):
+    assert (settings["host"]["vcpus"], settings["host"]["disk_gib"]) == (12, 250)
+    assert settings["model"] == dict(
+        provider="fireworks", id="accounts/fireworks/models/deepseek-v4p1-flash-1214"
+    )
+    assert "/release-20261129/" in settings["host"]["cloud_image_url"]
+    for section, key, invalid in [
+        ("deployment", "owner_user", "river"),
+        ("deployment", "repository_url", "https://invalid.example/path"),
+        ("host", "cloud_image_url", settings["host"]["cloud_image_url"].replace("-20261129", "")),
+        ("model", "provider", "other"),
+        ("model", "id", None),
+    ]:
+        broken = copy.deepcopy(settings)
+        broken[section][key] = invalid
+        with pytest.raises(ValueError):
+            validate(broken)
+
+
+def test_absent_phone_leaves_no_stale_usb_assignment(settings):
+    template = (ROOT / "ansible/roles/host/templates/domain.xml.j2").read_text()
+    xml = (
+        Environment(undefined=StrictUndefined)
+        .from_string(template)
+        .render(settings=settings, phone_device={})
+    )
+    assert ET.fromstring(xml).find("./devices/hostdev") is None

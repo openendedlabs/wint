@@ -1,0 +1,34 @@
+- name: Start the VM only for initial installation
+  ansible.builtin.command:
+    argv: [virsh, -c, 'qemu:///system', start, "{{ settings.host.vm_name }}"]
+  when: not plan.active
+
+- name: Verify the running domain actually uses the isolation policy
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/guard-domain.py {{ settings.host.vm_name }} {{ settings.network.name }} verify"
+    executable: python3
+  changed_when: false
+
+- name: Wait for owner SSH through gateway-initiated connection
+  ansible.builtin.wait_for:
+    host: "{{ settings.network.guest_ip }}"
+    port: 22
+    timeout: 900
+
+- name: Read guest SSH host public key through QEMU Guest Agent
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/read-host-key.py {{ settings.host.vm_name }} {{ settings.network.guest_ip }} {{ ssh_host_key_file }}.pub"
+    executable: python3
+  register: guest_host_key
+  until: guest_host_key.rc == 0
+  retries: 100
+  delay: 2
+  changed_when: false
+
+- name: Enroll the hypervisor-verified guest host key for the controller
+  become: false
+  ansible.builtin.known_hosts:
+    name: "{{ settings.network.guest_ip }}"
+    key: "{{ guest_host_key.stdout | trim }}"
+    path: "{{ settings.host.ssh_private_key }}.known_hosts"
+    state: present

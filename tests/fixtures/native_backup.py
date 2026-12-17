@@ -13,7 +13,7 @@ import uuid
 import libvirt
 
 sys.path.insert(0, sys.argv[1])
-import backup.backup as backup  # noqa: E402
+import host.backup as backup  # noqa: E402
 
 work = Path(sys.argv[2])
 name = "agent-vm-backup-test-" + uuid.uuid4().hex[:8]

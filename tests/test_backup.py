@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import sys
 from unittest.mock import Mock
 import pytest
-import backup.backup as module
+import host.backup as module
 
 
 def test_atomic_replacement_and_failed_verification_preserve_old(tmp_path, monkeypatch):
@@ -108,7 +108,7 @@ def test_stopped_backup_never_starts_guest(tmp_path, monkeypatch):
 
 
 def test_restore_candidate_removes_network_and_phone(tmp_path, monkeypatch):
-    import backup.restore as restore
+    import host.restore as restore
 
     source = tmp_path / "saved"
     source.mkdir()
@@ -135,3 +135,21 @@ def test_restore_candidate_removes_network_and_phone(tmp_path, monkeypatch):
     assert "socket" not in root.find("./devices/graphics").attrib
     assert root.find("./devices/graphics/listen").attrib == {"type": "socket"}
     assert (source / "domain.xml").exists()
+
+
+def test_inspection_only_opens_verified_disk_read_only(tmp_path, monkeypatch):
+    from host import inspection
+
+    saved = tmp_path / "daily"
+    saved.mkdir()
+    run = Mock()
+    monkeypatch.setattr(inspection.subprocess, "run", run)
+    monkeypatch.setattr(inspection, "verify", Mock(side_effect=RuntimeError("corrupt")))
+    with pytest.raises(RuntimeError):
+        inspection.inspect_backup(saved)
+    run.assert_not_called()
+    monkeypatch.setattr(inspection, "verify", Mock())
+    inspection.inspect_backup(saved)
+    run.assert_called_once_with(
+        ["guestfish", "--ro", "--format=qcow2", "-a", str(saved / "disk.qcow2"), "-i"], check=True
+    )

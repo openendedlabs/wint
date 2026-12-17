@@ -1,0 +1,14 @@
+- name: Read current virtual capacity
+  ansible.builtin.command:
+    argv: [qemu-img, info, --output=json, "{{ settings.host.disk_dir }}/disk.qcow2"]
+  register: capacity
+  changed_when: false
+
+- name: Never shrink a disk
+  ansible.builtin.assert:
+    that: (capacity.stdout | from_json)['virtual-size'] <= settings.host.disk_gib * 1073741824
+
+- name: Grow sparse storage offline
+  ansible.builtin.command:
+    argv: [qemu-img, resize, "{{ settings.host.disk_dir }}/disk.qcow2", "{{ settings.host.disk_gib }}G"]
+  when: (capacity.stdout | from_json)['virtual-size'] < settings.host.disk_gib * 1073741824

@@ -1,252 +1,206 @@
 # Operations
 
-## Prepare and provision
+## Prepare the Framework
 
-Work from this repository on the Framework with KVM enabled. Close heavy host
-applications; do not size the VM against swap. Source changes can be tested
-without a VM, but activation requires the physical checks below.
+Use one deployment on a KVM-capable Framework. Run Ansible as the owner with
+sudo available. The host role installs prerequisites and leaves system-wide
+upgrades to the owner. Use a clean, committed checkout. Provisioning exports
+the runtime from that commit and links to it in the welcome. Ensure the
+commit is available at the configured public GitHub URL before activation.
 
-Copy `deployment.example.yaml` outside the repository (normally
-`../deployment.local.yaml`) and supply every required input. Keep its mode 0600.
-Keep the five named secrets in the existing `../.env`, also mode 0600. Do not
-source that file, enable Ansible debug logging, run `--diff`, or commit rendered
-configuration. Disk and backup paths must be outside synchronized storage;
-sensible locations are `/var/lib/libvirt/images/agent-vm` and
-`/var/lib/agent-vm-backups`. Budget space for all three retained copies and a
-replacement. The cloud image must be Ubuntu 26.04 amd64.
+Copy [deployment.example.yaml](../deployment.example.yaml) to
+`../deployment.local.yaml` relative to the repository root. Set all null
+fields and protect this file and `../.env` with mode 0600. Set
+`FIREWORKS_API_KEY`, `BRAVE_API_KEY`, `KAGI_API_KEY`, `GMAIL_APP_PASSWORD`
+and `BITWARDEN_MASTER_PASSWORD` in the dotenv file. Ansible parses it without
+shell evaluation. Keep debug and diff logging off.
 
-Set `host.ssh_private_key` to a dedicated key path outside synchronized storage,
-and `host.ssh_public_key_file` to that path plus `.pub`. The role generates a
-P-384 pair if absent, never overwrites an existing key, and rejects other key
-types/curves. New deployment keys have mode 0600 and no passphrase for unattended
-local provisioning. An existing passphrase-protected P-384 pair can be used if
-you load it into your SSH agent first. The private key remains on the Framework.
-The role writes a VM-specific client configuration beside it as `KEY_PATH.config`;
-your general SSH keys and configuration are independent.
+- Set `deployment.owner_user` to the guest SSH administrator, `unix_user` to
+  the separate desktop administrator and `session_name` to the designated
+  Standard session. Use the public HTTPS repository URL without a trailing
+  slash for `deployment.repository_url`.
+- For older private inputs, add the owner login, repository URL and model
+  section. Copy the new dated image URL, digest, 12 vCPUs and 250 GiB capacity
+  together from the example. Leave `activation.verified` false for installation.
+- Use dedicated paths outside sync storage. Set `host.ssh_private_key` to an
+  absolute path and `ssh_public_key_file` to that path plus `.pub`. A missing
+  pair is generated without a passphrase. Load a protected existing P-384 key
+  in an SSH agent first. Reserve the adjacent `.config` and `.known_hosts` files.
+- Use a dedicated VM directory such as `/var/lib/libvirt/images/agent-vm` and
+  separate backup destination such as `/var/lib/agent-vm-backups`. Budget for
+  three backups, an in-progress replacement and a temporary live disk copy.
+  Never point these settings at shared directories.
+- Set `phone.usb_serial` using `python3 host/discover.py`. Attach the phone in
+  USB debugging mode with tethering off. Isolate its Wi-Fi from the LAN and
+  router management over both IP families.
+- Inspect `ip -j address` and `ip -j route show table all`. Add public host and
+  router addresses, including hairpin aliases, to `network.protected_cidrs`.
+  Verify the selected bridge, subnet and static lease are available.
 
-Verify the cloud-image checksum manifest before using its SHA256:
+The host reserves project resources in `/etc/agent-vm/ownership.json`.
+Existing installations without this record cannot be adopted or torn down
+automatically. Preserve the old disk, keys and backups and resolve conflicting
+legacy definitions and files under separate owner review before replacement.
+Never fabricate ownership records to bypass a refusal.
 
-```sh
-curl -fLO https://cloud-images.ubuntu.com/releases/26.04/release/SHA256SUMS
-curl -fLO https://cloud-images.ubuntu.com/releases/26.04/release/SHA256SUMS.gpg
-gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg SHA256SUMS
-```
+## Install
 
-Select the `ubuntu-26.04-server-cloudimg-amd64.img` line and store that checksum
-with the image URL in private deployment inputs. A moved release image then
-fails closed. Choose a dated URL when keeping the artifact long term.
-
-Discover USB identities with `python3 ansible/roles/host/files/discover.py`.
-The `serial` beside the phone's label is `phone.usb_serial`. Do not select a
-camera, fingerprint reader or root hub. Turn off USB tethering and put the phone
-on isolated guest Wi-Fi. Plug it in with USB debugging enabled. The role resolves
-the serial into its current bus/device address and refuses USB network interfaces.
-
-Inspect `ip -j address` and `ip -j route show table all`. Public host/router
-management addresses and hairpin aliases must appear in
-`network.protected_cidrs`; ordinary private LAN/VPN routes are already excluded.
-Use one deployment set rather than per-application exceptions. Router guest
-isolation must separately block phone-to-LAN and router administration over both
-address families. These properties cannot be inferred from a failed curl.
-Filter updates apply through libvirt's live lifecycle. Changes to the NAT
-bridge, gateway or DHCP configuration update its persistent definition; plan
-a network restart with the VM stopped before relying on changed topology.
+From the repository root, run the [development checks](../README.md) and then
+run the playbooks from `ansible/` so its configuration and filters are active.
 
 ```sh
-uv sync --locked --group test --python 3.12
-uv run ansible-galaxy collection install -r ansible/requirements.yaml
 cd ansible
-../.venv/bin/ansible-playbook -i localhost, site.yaml --ask-become-pass
+../.venv/bin/ansible-playbook -i localhost, provision.yaml --ask-become-pass
 ```
 
-The first run installs host packages, defines the filtered VM and starts it for
-provisioning. Sign out and back in once if the host owner just gained libvirt/kvm
-group membership. Host key checking remains enabled. The role obtains the guest's public SSH
-P-384 host key through QEMU Guest Agent and enrolls it through that trusted hypervisor
-path before connecting. Existing stopped VMs are not started
-by reprovision: start them deliberately first. To retry an interrupted initial
-provisioning run with an existing disk, add `-e start_vm_for_provisioning=true`
-to the playbook command. This explicitly permits starting that VM without
-recreating its disk, seed, or keys. SPICE uses a libvirt-managed local Unix socket;
-QEMU does not need write access to the disk directory.
-`activation.verified: false`
-installs and runs DSH/Brave for checks without delivering the real welcome or
-starting the two watchdogs. No inference is needed until you open a test session.
+The host verifies Canonical's signed manifest with the installed cloud image
+keyring and checks the downloaded image against the pinned digest. When
+changing releases, update the dated URL and SHA256 together. Cloud-init creates
+the owner and starts QEMU Guest Agent. The host enrolls the SSH host key before
+connecting. A new group membership may require logging out and back in.
 
-Use the VM desktop to confirm Bitwarden's extension is actually installed.
-Authorize the guest's ADB fingerprint on the unlocked phone, then run `adb devices`
-inside the guest. The host's existing ADB authorization is not inherited.
-Log in to `bw` through the harness's persistent terminal. Have the terminal read
-the master password directly from its file and pass it to `bw` through a private
-process environment or input; never `cat` it into a tool result. Keep the same
-terminal open while retrieving and entering any email verification challenge.
-Do not relocate the Google Workspace password from its existing vault item.
+The guest installation upgrades Ubuntu, checks unattended security updates and
+reboots if required. It starts LightDM, Brave and DSH. It stops before the
+welcome and watchdogs regardless of the verification flag. Retry an interrupted
+initial install with the same playbook and inputs. It can start the VM.
+Completed installations are protected from routine guest reinstallation.
 
-## Acceptance and activation
+## Access and acceptance
 
-Before changing `activation.verified` to true:
+Use `virt-viewer --connect qemu:///system VM_NAME` or virt-manager locally.
+Connect as the owner with `ssh -F KEY_PATH.config GUEST_IP`. Inside the desktop
+use Wint's terminal. The DSH URL in `journalctl --user -u dsh.service` grants
+access. Keep it private and keep ports 3080 and 9222 on guest loopback.
 
-1. Run `uv run pytest -q` and `npm test`. Run
-   `DSH_INTEGRATION=1 uv run pytest -q tests/test_dsh_integration.py` for actual
-   alpha.4 authentication, delivery, steering and restart behavior with synthetic
-   inference. These tests use no real service credentials.
-   With system libvirt access, run
-   `LIBVIRT_INTEGRATION=1 uv run pytest -q tests/test_libvirt_integration.py`
-   to check creation, configuration changes and repeated provisioning through
-   the real Ansible tasks using disposable inactive definitions.
-   `BACKUP_INTEGRATION=1 uv run pytest -q tests/test_backup_integration.py`
-   tests all three retention slots, replacement failure and the stopped-VM path
-   against a tiny synthetic disk and real inactive libvirt objects.
-2. With the provisioned VM running, run
-   `VM_ACCEPTANCE=1 uv run pytest -q tests/test_guest_acceptance.py`. Check the
-   negotiated P-384 host/client authentication and hybrid key exchange; this
-   test also requires rejection of classical-only exchange and Ed25519 host keys.
-   Check the
-   router's LAN/management/public/hairpin addresses and phone guest-Wi-Fi
-   isolation independently. Prove denied connections have reachable responders
-   from the host, and inspect live filter rules with `virsh nwfilter-dumpxml`
-   and the host's firewall tools. Repeat after LAN/VPN topology changes.
-3. In a disposable DSH session, use the exact Fireworks model to interpret a
-   synthetic image and call tools. Confirm CUA and the SPICE viewer share the
-   same desktop, Brave CDP controls the existing profile, terminal login survives
-   a verification challenge, and PDF/Office tools read and create sample files.
-   Try `web_search`, `web_fetch`, and independent `kagi_extract`; confirm useful
-   errors and credential rotation. Exercise phone disconnect/reconnect without
-   enabling USB tethering. Verify `bw` and its browser extension before proceeding.
-4. Exercise daily/weekly/monthly backup twice, an interrupted/failed replacement,
-   a live backup (VM stays running and filesystems thaw), and a stopped backup
-   (VM stays stopped). Boot an isolated restore candidate and inspect the saved
-   DSH sessions before accepting the backup path. Instructions follow below.
-5. Reprovision once and confirm disk, machine token, session and credential modes
-   survive. Disable a watchdog intentionally, reprovision again, and confirm it
-   remains disabled. Remove disposable sessions once checks finish.
+Before activation, check the following.
 
-Set `activation.verified: true` only after these checks and rerun provisioning.
-The real welcome is accepted once before timers start. The private
-`~/.config/SESSION_NAME/activated` marker prevents reprovision from re-enabling disabled
-watchdogs. Do not remove that marker to perform routine updates.
+1. From the repository root, run
+   `VM_ACCEPTANCE=1 uv run pytest -q tests/test_guest_acceptance.py`. Check
+   SSH negotiation and downgrade refusal, host denial against a known listener,
+   internet access, listeners, credential modes and the assigned devices.
+   Inspect live filter rules and check LAN, VPN, router and phone isolation
+   independently. Authorize the guest's ADB fingerprint on the phone and
+   confirm `adb devices` works as Wint after a USB address change.
+2. Confirm `systemctl is-enabled apt-daily-upgrade.timer` and
+   `sudo unattended-upgrade --dry-run` succeed. Check the installed kernel
+   and absence of `/var/run/reboot-required`. Confirm both watchdog timers are
+   disabled before activation.
+3. In a separate disposable Standard session with synthetic data, exercise
+   streaming, a tool call, screenshot interpretation and `/compact` on the
+   selected Fireworks model. Check actual behavior after compaction. Test
+   desktop control through SPICE, the existing Brave profile, web search,
+   local fetch, Kagi extraction, Office and PDF tools, and phone control.
+   Verify the Bitwarden extension and CLI. Use the persistent terminal for
+   login and read the private password file directly with the CLI. Keep
+   verification challenges in that terminal. Avoid printing secrets.
+4. Exercise each backup schedule twice and check failure preserves its previous
+   copy. Verify a live backup thaws the guest, a stopped backup leaves it off
+   and read-only inspection can see the saved workspace. Check the backup
+   directory is owner-only. Test host maintenance in both power states.
+5. Remove test sessions and check that the designated session name is free or
+   already refers to the intended Standard session.
 
-## Access, inspect and stop
+Additional opt-in tests use disposable local resources. Set `SSH_INTEGRATION=1`
+and optionally `SSH_TEST_SSHD` for the loopback SSH test. Set
+`LIBVIRT_INTEGRATION=1 BACKUP_INTEGRATION=1` for temporary inactive definitions
+and a synthetic disk. Run these with `uv run pytest -q`.
 
-Use `virt-viewer --connect qemu:///system VM_NAME` locally, or open the domain in
-virt-manager. Connect using `ssh -F KEY_PATH.config GUEST_IP`, substituting
-`host.ssh_private_key` for `KEY_PATH`. Ansible uses that same client policy.
-It requires P-384 authentication and `sntrup761x25519-sha512@openssh.com`, which
-the Framework's OpenSSH 9.6 supports. Both key exchange and authentication are
-checked independently; P-384 authentication remains classical.
-Open DSH in the guest browser using the entry URL from the guest's
-`journalctl --user -u dsh.service`. That URL grants access: keep it private.
-Do not forward ports 3080 or 9222. Later remote access should terminate on the
-Framework, for example through Tailscale, followed by its local viewer/SSH.
+## Activate once
 
-Inside the guest:
+After acceptance set `activation.verified: true` in the private file. From
+`ansible/` run the following command.
 
 ```sh
-systemctl --user status dsh.service agent-initialize.service agent-idle.timer agent-email.timer
+../.venv/bin/ansible-playbook -i localhost, activate.yaml
+```
+
+Retry this command if interrupted. The same welcome request ID is reused.
+The guest marker `/var/lib/agent-vm/activated` is written after both timers
+start. Subsequent runs leave Wint's choices alone. Acknowledged messages can
+be lost during shutdown. See [delivery observations](architecture.md#activation-and-delivery)
+and check Gmail directly after downtime.
+
+Wint's scripts are in `~/agent-vm/runtime/bootstrap/`, private settings in
+`~/.config/SESSION_NAME/`, DSH credentials in `~/.dsh/.credentials.yaml` and
+mail receipts in `~/.local/state/agent-vm/delivery.sqlite3`. The Bitwarden
+password is `~/.config/SESSION_NAME/bitwarden-master-password`. As Wint, edit
+units in `~/.config/systemd/user/` and reload the user manager after edits.
+
+```sh
+systemctl --user status dsh.service brave-agent.service agent-idle.timer agent-email.timer
 journalctl --user -u dsh.service -u agent-idle.service -u agent-email.service
 systemctl --user disable --now agent-idle.timer
 systemctl --user disable --now agent-email.timer
-systemctl --user disable --now agent-initialize.service
+systemctl --user daemon-reload
 ```
 
-To stop everything in the guest, stop `dsh.service` and `brave-agent.service` too.
-Service definitions are in `~/.config/systemd/user/`, inputs in `~/.config/SESSION_NAME/`,
-and delivery receipts in `~/.local/state/agent-vm/`. Edit them as the guest account
-and run `systemctl --user daemon-reload`. Ordinary `enable --now` reverses an
-intentional disabling; Ansible does not do it for the watchdogs after activation.
+## Maintain the host
 
-From the Framework, use `virsh -c qemu:///system shutdown VM_NAME`, wait for
-`domstate` to report shut off, and later use `virsh start VM_NAME`. Avoid forced
-power-off for ordinary stops. A graceful stop still discards running processes;
-durable session data and pending prompts survive.
+Use `virsh -c qemu:///system shutdown VM_NAME` for maintenance and wait for
+`virsh -c qemu:///system domstate VM_NAME` to report shut off. To start
+deliberately use `virsh -c qemu:///system start VM_NAME`. Ordinary shutdown
+discards running processes. The [temporary stop trials](suspend-trials.md)
+are still pending.
 
-USB bus/device numbers change after reconnection. The exact-serial udev rule
-starts `agent-vm-phone-reattach.service`, which rediscovers the recorded phone,
-rejects USB network interfaces, and refreshes its live and next-boot assignment
-through libvirt. Guest enumeration can take a few seconds. A stopped VM stays
-stopped; its assignment is prepared for the owner's next start.
-
-On an already provisioned Framework, install or update only this hook from
-`ansible/` with:
+From `ansible/`, run the host playbook after changing hardware, network
+policy, phone handling, backup schedules or host programs.
 
 ```sh
-ANSIBLE_COLLECTIONS_PATH=/tmp/agent-vm-collections ../.venv/bin/ansible-playbook -i localhost, site.yaml --limit localhost --tags phone-reconnect --ask-become-pass
+../.venv/bin/ansible-playbook -i localhost, maintain-host.yaml --ask-become-pass
 ```
 
-For a manual retry, run `sudo systemctl start agent-vm-phone-reattach.service`;
-inspect its journal if it fails. Never add wildcard USB redirection. Reauthorize
-ADB when the guest's own key changes. To disable automatic reattachment, remove
-the exact-serial rule in `/etc/udev/rules.d/90-agent-vm-phone.rules` and reload
-rules with `sudo udevadm control --reload-rules`.
+This playbook never starts or stops the domain or connects to the guest.
+It refuses changes with a managed save and flags hardware or topology changes
+that need shutdown. Keep the enrolled IP and resource identities stable.
+For growth, back up first, shut down, increase `host.disk_gib`, run maintenance,
+then check partition and filesystem sizes inside the guest after boot. Expand
+them as needed. Shrinking is refused. Recheck connectivity after changing
+routes. To retry phone discovery, run
+`sudo systemctl start agent-vm-phone-reattach.service`.
 
-## Back up and restore
+## Back up and inspect offline
 
-Host timers run at 03:15 daily, Sunday 04:15 weekly, and the first of each month
-at 05:15, in the deployment timezone, with up to five minutes of jitter. Missed
-runs catch up. The script serializes overlapping schedules. `daily/`, `weekly/`
-and `monthly/` each contain one complete copy. Filesystems are thawed immediately
-after the live backup point is established; a service cleanup also attempts thaw.
-Do not start a stopped VM during its offline backup.
+Persistent Framework timers maintain one verified copy each in `daily/`,
+`weekly/` and `monthly/`. Jobs serialize and allow five minutes of jitter.
+Avoid startup, teardown or disk changes during a stopped backup. Treat all
+copies as sensitive. From the repository root, inspect a retained copy with
+the following commands, substituting your private destination.
 
 ```sh
-sudo systemctl start agent-vm-backup@daily.service
-sudo systemctl status agent-vm-backup@daily.service
-sudo journalctl -u agent-vm-backup@daily.service
 systemctl list-timers 'agent-vm-backup-*'
-sudo systemctl disable --now agent-vm-backup-daily.timer
-sudo systemctl disable --now agent-vm-backup-weekly.timer
-sudo systemctl disable --now agent-vm-backup-monthly.timer
+sudo systemctl start agent-vm-backup@daily.service
+sudo journalctl -u agent-vm-backup@daily.service
+sudo python3 host/inspection.py /var/lib/agent-vm-backups/daily
 ```
 
-Each completed directory contains `disk.qcow2`, `domain.xml`, `network.xml`,
-`filter.xml`, `seed.iso` and `manifest.json`. Treat the entire directory as a
-credential store. The backup has no backing-file dependencies. Checksums and
-`qemu-img check` verify the disk before replacing the previous schedule; boot
-acceptance verifies more than those file checks can establish.
+The inspection command verifies the manifest and opens the disk read-only
+with guestfish. Use `ls /home` and `exit` at its prompt. No restored domain
+is defined or booted. Exit promptly to release the backup rotation lock.
 
-Prepare an isolated restore candidate, using a fresh path outside synchronized
-storage. The helper verifies the retained copy and creates a new disk; it never
-changes the original VM or retained backup:
+## Deliberate return to service
+
+Stop the original and disable its backup timers. Prepare a stopped replacement
+in a fresh private directory with
+`sudo python3 host/restore.py BACKUP NEW_DIRECTORY --name NEW_NAME --connected`.
+The command leaves the definition in `NEW_DIRECTORY/domain.xml`. Review the
+network and filter, refresh the phone address and check SSH enrollment before
+any explicit return to service. Never connect two copies with the same
+identity. A restored domain has a new UUID and needs separate ownership review.
+The initial installer must never be run against the restored guest.
+
+## Teardown
+
+Shut down cleanly first. Specify both `teardown_scope` and `disk_action`.
+The example keeps the disk and leaves Framework infrastructure for replacement.
 
 ```sh
-sudo python3 backup/restore.py /var/lib/agent-vm-backups/daily /var/lib/libvirt/images/agent-vm-restore --name agent-vm-restore
-sudo virsh -c qemu:///system define /var/lib/libvirt/images/agent-vm-restore/domain.xml
-sudo virsh -c qemu:///system start agent-vm-restore
-sudo virsh -c qemu:///system qemu-agent-command agent-vm-restore '{"execute":"guest-ping"}'
+../.venv/bin/ansible-playbook -i localhost, teardown-host.yaml --ask-become-pass -e teardown_scope=vm -e disk_action=retain
 ```
 
-The candidate has no NIC or phone. View its desktop/console and inspect session
-data through QEMU Guest Agent or its console. Shut down and undefine the candidate
-after the boot test. Its disk is expendable; remove only that fresh restore path.
-
-For actual replacement, stop the original VM and all backup timers first. Use
-the helper's `--connected` option with a fresh name and path; it refuses if the
-original is active. Review/redefine the saved network and NIC filter on a new
-host, then reapply the current topology policy before starting the replacement.
-Reconnect only the recorded phone; its saved bus/device address may be stale.
-Keep only one connected copy because both contain the same agent identity,
-MAC/IP, credentials and schedules. Update private deployment VM/disk inputs to
-match the replacement before reprovisioning. Verify session data, mail retries,
-and device/network boundaries, then re-enable backup timers. RAM and processes
-are not restored.
-
-## Update or replace software
-
-The SSH policy is applied by NoCloud before the first SSH connection. For an
-older VM created with the previous Ed25519 policy, changing the private key path
-alone is insufficient: use its trusted console to install the new owner public
-key, generate the P-384 host key, and apply `00-agent-vm.conf` before rerunning
-provisioning. Keep existing access until a new connection succeeds. Do not
-regenerate the seed or reset cloud-init on an existing agent disk to change SSH.
-
-Back up first and test changes with synthetic inputs. Reprovision temporarily
-stops active guest runtime units and restores their prior activity afterward;
-existing enablement is preserved. If provisioning fails, leave the runtime stopped
-until the problem is fixed or the known-good backup is restored. Update dependency locks
-and explicit external pins in a branch; keep DSH's tag/commit and compatible
-Cordis family together. Never run an unrestricted `npm audit fix --force` across
-this prerelease integration. Review advisories and upstream fixes, retest the
-real API, desktop and model, and retain the known-good backup for rollback.
-The vendored Brave Search code has local provenance and review beside its source;
-review credential destinations, redirects and logging again when changing it.
-Behavioral edits to the system prompt require explicit approval for that edit.
+The retained disk is renamed to `retained-UUID.qcow2` beside the old disk.
+Backup timers stop until replacement. Use `teardown_scope=all` to remove the
+project network, filter, systemd units, USB rule, generated SSH configuration
+and installed helpers too. Only `disk_action=delete` deletes the working disk.
+Historical backups, previously retained disks, dedicated keys and shared
+packages remain. Archive any historical slots you want to keep before starting
+a replacement that uses the same rotating backup destination.

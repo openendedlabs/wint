@@ -1,0 +1,8 @@
+# Ubuntu 26.04 supports the full hybrid list.
+HostKey {{ ssh_host_key_file }}
+KexAlgorithms {{ ssh_hybrids | join(',') }}
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers {{ settings.deployment.owner_user }}

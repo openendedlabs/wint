@@ -43,7 +43,7 @@ def guest(config, *args, timeout=30, ssh_options=()):
             *ssh_options,
             "-i",
             config["host"]["ssh_private_key"],
-            config["deployment"]["unix_user"] + "@" + config["network"]["guest_ip"],
+            config["deployment"]["owner_user"] + "@" + config["network"]["guest_ip"],
             *args,
         ],
         capture_output=True,
@@ -56,7 +56,7 @@ def test_negotiated_ssh_policy_and_downgrade_rejection(live_settings):
     policy = yaml.safe_load((ROOT / "ansible/vars/ssh.yaml").read_text())
     connected = guest(live_settings, "true", ssh_options=["-vvv"])
     assert connected.returncode == 0
-    assert f"kex: algorithm: {policy['ssh_kex_algorithm']}" in connected.stderr
+    assert any(f"kex: algorithm: {k}\n" in connected.stderr for k in policy["ssh_hybrids"])
     assert f"kex: host key algorithm: {policy['ssh_auth_algorithm']}" in connected.stderr
     assert f"signing using {policy['ssh_auth_algorithm']}" in connected.stderr
 
@@ -109,14 +109,19 @@ def test_only_allowed_devices_and_filter_are_attached(live_settings):
     )
     assert "Autostart:      disable" in info
     # Kernel/ADB enumeration follows libvirt hotplug asynchronously.
-    phone = guest(live_settings, "timeout 15 adb wait-for-device get-state")
+    phone = guest(
+        live_settings,
+        f"sudo -Hu {live_settings['deployment']['unix_user']} timeout 15 adb wait-for-device get-state",
+    )
     assert phone.returncode == 0 and phone.stdout.strip() == "device"
 
 
 def test_credential_modes_and_loopback_listeners(live_settings):
+    home = "/home/" + live_settings["deployment"]["unix_user"]
+    private = home + "/.config/" + live_settings["deployment"]["session_name"]
     result = guest(
         live_settings,
-        f"stat -c '%a' ~/.dsh/.credentials.yaml ~/.config/{live_settings['deployment']['session_name']}/gmail-app-password ~/.config/{live_settings['deployment']['session_name']}/dsh-machine-token ~/.config/bitwarden/master-password",
+        f"sudo stat -c '%a' {home}/.dsh/.credentials.yaml {private}/gmail-app-password {private}/dsh-machine-token {private}/bitwarden-master-password",
     )
     assert result.returncode == 0 and result.stdout.split() == ["600"] * 4
     result = guest(live_settings, "ss -lntH")
@@ -128,3 +133,16 @@ def test_credential_modes_and_loopback_listeners(live_settings):
                 assert f"127.0.0.1:{port} " in line
                 found.add(port)
     assert found == {3080, 9222}, "DSH and Brave CDP must both be listening"
+
+
+def test_only_owner_has_ssh_and_both_have_sudo(live_settings):
+    owner = live_settings["deployment"]["owner_user"]
+    user = live_settings["deployment"]["unix_user"]
+    assert owner != user
+    assert guest(live_settings, "id -un").stdout.strip() == owner
+    assert guest(live_settings, "sudo -n true").returncode == 0
+    assert guest(live_settings, f"sudo -Hu {user} sudo -n true").returncode == 0
+    denied = guest(live_settings, "true", ssh_options=["-l", user])
+    assert denied.returncode != 0 and "Permission denied" in denied.stderr
+    assert guest(live_settings, "test ! -e /var/run/reboot-required").returncode == 0
+    assert guest(live_settings, "systemctl is-enabled apt-daily-upgrade.timer").returncode == 0

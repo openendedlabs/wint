@@ -21,13 +21,17 @@ def settings():
         ),
         "owner": dict(name="Sample Owner", email="owner@example.net", managed_domain="example.org"),
         "vault": dict(owner_managed_folder="owner-secrets", self_managed_folder="self-secrets"),
-        "deployment": dict(unix_user="river", session_name="river", timezone="Europe/Berlin"),
+        "deployment": dict(
+            owner_user="owner",
+            repository_url="https://github.com/example/vm",
+            unix_user="river",
+            session_name="river",
+            timezone="Europe/Berlin",
+        ),
     }
     value.update(values)
     value["host"].update(
         disk_dir="/var/lib/libvirt/images/agent-vm",
-        cloud_image_url="https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img",
-        cloud_image_sha256="1" * 64,
         ssh_private_key="/tmp/key",
         ssh_public_key_file="/tmp/key.pub",
     )

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply as auth } from '../plugins/machine-auth/index.js';
-import { apply as brave } from '../plugins/brave-search/index.js';
-import { apply as kagi } from '../plugins/kagi-extract/index.js';
+import { apply as auth } from '../runtime/plugins/machine-auth/index.js';
+import { apply as brave } from '../runtime/plugins/brave-search/index.js';
+import { apply as kagi } from '../runtime/plugins/kagi-extract/index.js';
 
 test('persistent owner token authenticates Node and Fetch headers, rejects ambiguity', () => {
   const file=join(mkdtempSync(join(tmpdir(),'machine-auth-')), 'token');
@@ -59,4 +59,24 @@ test('Kagi remains independently callable, resolves each key, uses documented v1
     assert.equal(resolutions,2);
     await assert.rejects(tool.execute({url:'file:///etc/passwd'},{}));
   } finally {global.fetch=previous;}
+});
+
+test('Brave rejects missing credentials and bounds request and response data', async () => {
+  let provider;
+  let key;
+  brave({
+    credentials: {resolve: async () => ({value: key})},
+    web: {registerSearchProvider: p => {provider = p;}},
+  });
+  await assert.rejects(provider.search({query: 'test'}), /Missing BRAVE_API_KEY/);
+  key = 'synthetic';
+  const previous = global.fetch;
+  global.fetch = async (url) => {
+    assert.equal(new URL(url).searchParams.get('count'), '20');
+    return new Response(' '.repeat(2 * 1024 * 1024) + '{}');
+  };
+  try {
+    await assert.rejects(provider.search({query: 'x'.repeat(2049)}), /query size/);
+    await assert.rejects(provider.search({query: 'test', maxResults: 200}), /invalid response/);
+  } finally { global.fetch = previous; }
 });

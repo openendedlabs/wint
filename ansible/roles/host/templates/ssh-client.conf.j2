@@ -2,12 +2,11 @@
 # This file is separate from the owner's general SSH configuration and keys.
 Host {{ settings.network.guest_ip }}
     HostName {{ settings.network.guest_ip }}
-    User {{ settings.deployment.unix_user }}
+    User {{ settings.deployment.owner_user }}
     IdentityFile {{ settings.host.ssh_private_key | to_json }}
     IdentitiesOnly yes
-    HostKeyAlgorithms {{ ssh_auth_algorithm }}
-    PubkeyAcceptedAlgorithms {{ ssh_auth_algorithm }}
-    KexAlgorithms {{ ssh_kex_algorithm }}
+    KexAlgorithms {{ ssh_hybrids | select('in', owner_kex.stdout_lines) | join(',') }}
+    UserKnownHostsFile {{ (settings.host.ssh_private_key + ".known_hosts") | to_json }}
     StrictHostKeyChecking yes
     BatchMode yes
     ForwardAgent no

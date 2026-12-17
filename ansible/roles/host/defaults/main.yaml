@@ -1,4 +1,1 @@
-# External artifacts: DSH npm dependencies are in package-lock.json, not here.
-dsh_tag: dsh-v0.2.3-alpha.4
-dsh_commit: da0d9842537f4ce472691d53ad9467eaa5a0b0a8
 qemu_user: libvirt-qemu

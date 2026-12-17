@@ -27,7 +27,7 @@ def test_real_handshake_requires_p384_and_hybrid(settings, ssh_policy, ssh_keys,
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
-    settings["deployment"]["unix_user"] = pwd.getpwuid(os.getuid()).pw_name
+    settings["deployment"]["owner_user"] = pwd.getpwuid(os.getuid()).pw_name
     settings["network"]["guest_ip"] = "127.0.0.1"
     settings["host"]["ssh_private_key"] = str(ssh_keys["p384"])
     host_key = tmp_path / "host"
@@ -35,11 +35,16 @@ def test_real_handshake_requires_p384_and_hybrid(settings, ssh_policy, ssh_keys,
         ["ssh-keygen", "-q", "-t", "ecdsa", "-b", "384", "-N", "", "-f", str(host_key)], check=True
     )
     policy = {**ssh_policy, "ssh_host_key_file": str(host_key)}
+    policy["ssh_hybrids"] = [
+        k
+        for k in policy["ssh_hybrids"]
+        if k in subprocess.check_output(["ssh", "-Q", "kex"], text=True).splitlines()
+    ]
     server_config = tmp_path / "sshd.config"
     # StrictModes is relaxed only for this unprivileged temporary fixture's
     # authorized_keys location. Production retains OpenSSH's default checks.
     server_config.write_text(
-        render("ansible/roles/guest/templates/sshd.conf.j2", settings, policy)
+        render("ansible/roles/host/templates/sshd.conf.j2", settings, policy)
         + f"\nPort {port}\nListenAddress 127.0.0.1\nUsePAM no\n"
         + f"PidFile {tmp_path}/pid\nAuthorizedKeysFile {ssh_keys['p384']}.pub\nStrictModes no\n"
     )
@@ -76,7 +81,7 @@ def test_real_handshake_requires_p384_and_hybrid(settings, ssh_policy, ssh_keys,
             )
             assert result.returncode == 0, result.stderr
             for expected in [
-                "kex: algorithm: " + policy["ssh_kex_algorithm"],
+                "kex: algorithm: " + policy["ssh_hybrids"][0],
                 "kex: host key algorithm: " + policy["ssh_auth_algorithm"],
                 "signing using " + policy["ssh_auth_algorithm"],
             ]:

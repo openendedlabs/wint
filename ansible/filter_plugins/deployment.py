@@ -4,7 +4,7 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 spec = importlib.util.spec_from_file_location(
-    "deployment_validation", Path(__file__).parents[2] / "config/deployment.py"
+    "deployment_validation", Path(__file__).parents[1] / "deployment.py"
 )
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

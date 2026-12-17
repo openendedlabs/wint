@@ -1,0 +1,11 @@
+{{ {
+ 'session_name': deployment.session_name,
+ 'timezone': deployment.timezone,
+ 'workspace': guest_home + '/workspace',
+ 'mailbox': agent.email,
+ 'owner_email': owner.email,
+ 'gmail_password_file': guest_config + '/gmail-app-password',
+ 'token_file': guest_config + '/dsh-machine-token',
+ 'welcome_file': guest_config + '/welcome.md',
+ 'state_dir': guest_home + '/.local/state/agent-vm'
+} | to_nice_json }}

@@ -1,0 +1,377 @@
+---
+- name: Require specified guest operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '26.04'
+      - ansible_facts.architecture == 'x86_64'
+
+- name: Check for an existing installation
+  ansible.builtin.stat:
+    path: /var/lib/agent-vm/installed
+  register: installed
+
+- name: Leave completed installations to Wint
+  ansible.builtin.assert:
+    that: not installed.stat.exists
+    fail_msg: Installation already completed. Use activate.yaml or maintain-host.yaml.
+
+- name: Upgrade all installed Ubuntu packages on first provision
+  ansible.builtin.apt:
+    update_cache: true
+    upgrade: dist
+
+- name: Install ACL support and unattended upgrades
+  ansible.builtin.apt:
+    name: [acl, unattended-upgrades]
+    state: present
+
+- name: Verify unattended security updates independently of the initial upgrade
+  ansible.builtin.command: unattended-upgrade --dry-run
+  changed_when: false
+
+- name: Check automatic upgrade schedule
+  ansible.builtin.command: systemctl is-enabled apt-daily-upgrade.timer
+  changed_when: false
+
+- name: Require periodic security upgrades
+  ansible.builtin.command: apt-config dump
+  changed_when: false
+  register: apt_policy
+  failed_when: >-
+    apt_policy.rc != 0 or 'APT::Periodic::Unattended-Upgrade "1";' not in apt_policy.stdout
+    or 'APT::Periodic::Update-Package-Lists "1";' not in apt_policy.stdout
+    or '-security' not in apt_policy.stdout
+
+- name: Install Xorg desktop and ordinary development/document tools
+  ansible.builtin.apt:
+    name: [xfce4, xfce4-terminal, xorg, lightdm, dbus-x11, xauth, xdotool, x11-utils, sudo, git, curl, ca-certificates, gpg, python3, python3-venv, python3-pip, pipx, build-essential, pkg-config, libsecret-1-dev, adb, android-sdk-platform-tools-common, jq, ripgrep, tmux, poppler-utils, libreoffice, pandoc, fonts-dejavu, unzip]
+    state: present
+    update_cache: true
+
+- name: Give the guest account ordinary ADB USB permissions
+  ansible.builtin.user:
+    name: "{{ deployment.unix_user }}"
+    shell: /bin/bash
+    create_home: true
+    password_lock: true
+    groups: [sudo, plugdev]
+    append: true
+
+- name: Grant Wint local sudo without an SSH key
+  ansible.builtin.copy:
+    content: "{{ deployment.unix_user }} ALL=(ALL) NOPASSWD:ALL\n"
+    dest: /etc/sudoers.d/90-agent-vm
+    mode: '0440'
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Look up guest UID
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ deployment.unix_user }}"
+
+- name: Configure guest timezone
+  ansible.builtin.command:
+    argv: [timedatectl, set-timezone, "{{ deployment.timezone }}"]
+
+- name: Prepare desktop configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop: [/etc/lightdm/lightdm.conf.d, /etc/brave/policies/managed]
+
+- name: Configure persistent Xorg desktop
+  ansible.builtin.copy:
+    content: "[Seat:*]\nautologin-user={{ deployment.unix_user }}\nautologin-user-timeout=0\nuser-session=xfce\nxserver-command=X -nolisten tcp\n"
+    dest: /etc/lightdm/lightdm.conf.d/50-agent-vm.conf
+    mode: '0644'
+
+- name: Install verified Brave apt repository key
+  ansible.builtin.get_url:
+    url: https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
+    checksum: "sha256:{{ brave_repository_key_sha256 }}"
+    dest: /usr/share/keyrings/brave-browser-archive-keyring.gpg
+    mode: '0644'
+
+- name: Configure signed Brave repository for its keyring dependency
+  ansible.builtin.copy:
+    content: "Types: deb\nURIs: https://brave-browser-apt-release.s3.brave.com/\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /usr/share/keyrings/brave-browser-archive-keyring.gpg\n"
+    dest: /etc/apt/sources.list.d/brave-browser.sources
+    mode: '0644'
+
+- name: Install pinned Brave deb verified against official package SHA256
+  ansible.builtin.get_url:
+    url: "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_{{ brave_version }}_amd64.deb"
+    checksum: "sha256:{{ brave_sha256 }}"
+    dest: /var/cache/brave-browser.deb
+    mode: '0644'
+
+- name: Install Brave dependencies and package
+  ansible.builtin.apt:
+    deb: /var/cache/brave-browser.deb
+    update_cache: true
+
+- name: Require Bitwarden extension in the single Brave profile
+  ansible.builtin.copy:
+    content: "{{ {'ExtensionInstallForcelist': [bitwarden_extension_id + ';https://clients2.google.com/service/update2/crx'], 'BrowserSignin': 0, 'SyncDisabled': true} | to_nice_json }}"
+    dest: /etc/brave/policies/managed/agent-vm.json
+    mode: '0644'
+
+- name: Download exact Node runtime
+  ansible.builtin.get_url:
+    url: "https://nodejs.org/dist/v{{ node_version }}/node-v{{ node_version }}-linux-x64.tar.xz"
+    checksum: "sha256:{{ node_sha256 }}"
+    dest: /var/cache/agent-vm-node.tar.xz
+    mode: '0644'
+
+- name: Unpack verified Node runtime
+  ansible.builtin.unarchive:
+    src: /var/cache/agent-vm-node.tar.xz
+    dest: /opt
+    remote_src: true
+    creates: "/opt/node-v{{ node_version }}-linux-x64/bin/node"
+
+- name: Expose Node binaries
+  ansible.builtin.file:
+    src: "/opt/node-v{{ node_version }}-linux-x64/bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+  loop: [node, npm, npx]
+
+- name: Install pinned uv into an isolated system environment
+  ansible.builtin.pip:
+    name: "uv=={{ uv_version }}"
+    virtualenv: /opt/agent-vm-uv
+    virtualenv_command: python3 -m venv
+
+- name: Create guest-owned private/runtime directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0700'
+  loop:
+    - "{{ guest_home }}/.config"
+    - "{{ guest_home }}/agent-vm"
+    - "{{ guest_source }}"
+    - "{{ guest_home }}/.dsh"
+    - "{{ guest_config }}"
+    - "{{ guest_home }}/.local/state/agent-vm"
+    - "{{ guest_home }}/.local/share/brave-agent"
+    - "{{ guest_home }}/.config/systemd/user"
+    - "{{ guest_home }}/workspace"
+
+- name: Copy only tracked runtime files, including both locks
+  block:
+    - name: Allocate archive outside the checkout
+      delegate_to: localhost
+      become: false
+      ansible.builtin.tempfile:
+        state: file
+      register: archive
+    - name: Export the recorded runtime tree
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        argv: [git, -C, "{{ source_root }}", archive, -o, "{{ archive.path }}", "{{ installation_commit }}:runtime"]
+    - name: Install runtime for Wint
+      ansible.builtin.unarchive:
+        src: "{{ archive.path }}"
+        dest: "{{ guest_source }}"
+        owner: "{{ deployment.unix_user }}"
+        group: "{{ deployment.unix_user }}"
+  always:
+    - name: Discard controller staging file
+      delegate_to: localhost
+      become: false
+      ansible.builtin.file:
+        path: "{{ archive.path }}"
+        state: absent
+      when: archive.path is defined
+
+- name: Install locked Node plugins and tools
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: [npm, ci, --ignore-scripts, --no-audit, --no-fund]
+    chdir: "{{ guest_source }}"
+  changed_when: true
+
+- name: Expose Bitwarden CLI
+  ansible.builtin.file:
+    src: "{{ guest_source }}/node_modules/.bin/bw"
+    dest: /usr/local/bin/bw
+    state: link
+
+- name: Install locked Python extraction dependencies
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: [/opt/agent-vm-uv/bin/uv, sync, --locked, --python, "{{ python_version }}", --group, extraction, --group, office, --no-dev]
+    chdir: "{{ guest_source }}"
+  changed_when: true
+
+- name: Install local Chromium extraction dependencies
+  ansible.builtin.command:
+    argv: ["{{ guest_source }}/.venv/bin/python", -m, playwright, install-deps, chromium]
+  changed_when: true
+
+- name: Install extraction browser for the guest account
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: ["{{ guest_source }}/.venv/bin/python", -m, playwright, install, chromium]
+  changed_when: true
+
+- name: Load external credentials without exporting or logging values
+  ansible.builtin.set_fact:
+    private_secrets: "{{ lookup('ansible.builtin.file', source_root + '/../.env') | deployment_secrets }}"
+  no_log: true
+
+- name: Provision DSH credential references
+  ansible.builtin.copy:
+    content: "{{ {'version': 1, 'refs': {'FIREWORKS_API_KEY': private_secrets.FIREWORKS_API_KEY, 'BRAVE_API_KEY': private_secrets.BRAVE_API_KEY, 'KAGI_API_KEY': private_secrets.KAGI_API_KEY}} | to_nice_yaml }}"
+    force: false
+    dest: "{{ guest_home }}/.dsh/.credentials.yaml"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Provision locked-vault startup credentials
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "{{ item.path }}"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  loop:
+    - {path: '{{ guest_config }}/gmail-app-password', value: '{{ private_secrets.GMAIL_APP_PASSWORD }}'}
+    - {path: '{{ guest_config }}/bitwarden-master-password', value: '{{ private_secrets.BITWARDEN_MASTER_PASSWORD }}'}
+  no_log: true
+  diff: false
+
+- name: Generate the persistent machine token only if absent
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "import os,secrets; p='{{ guest_config }}/dsh-machine-token'; f=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); os.write(f,secrets.token_hex(32).encode()); os.close(f)"
+    creates: "{{ guest_config }}/dsh-machine-token"
+  no_log: true
+
+- name: Render welcome note with verified installation revision
+  ansible.builtin.template:
+    src: "{{ source_root }}/prompts/welcome.md.j2"
+    dest: "{{ guest_config }}/welcome.md"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Compose the private profile without retaining staging copies
+  become_user: "{{ deployment.unix_user }}"
+  no_log: true
+  diff: false
+  block:
+    - ansible.builtin.tempfile:
+        state: directory
+      register: staging
+    - ansible.builtin.template:
+        src: "{{ source_root }}/{{ item.src }}"
+        dest: "{{ staging.path }}/{{ item.dest }}"
+        mode: '0600'
+      loop:
+        - {src: prompts/system.md.j2, dest: system.md}
+        - {src: dsh/web-profile.yaml.j2, dest: overlay.json}
+    - ansible.builtin.script:
+        cmd: >-
+          {{ source_root | quote }}/dsh/compose.py
+          {{ guest_source }}/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml
+          {{ staging.path }}/overlay.json {{ staging.path }}/system.md {{ guest_config }}/web-profile.yaml
+        executable: "{{ guest_source }}/.venv/bin/python"
+  always:
+    - ansible.builtin.file:
+        path: "{{ staging.path }}"
+        state: absent
+      when: staging.path is defined
+
+- name: Configure bootstrap/watchdogs from the same deployment values
+  ansible.builtin.template:
+    src: runtime.json.j2
+    dest: "{{ guest_config }}/runtime.json"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Install editable user units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ guest_home }}/.config/systemd/user/{{ item }}"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0644'
+  loop: [brave-agent.service, dsh.service, agent-idle.service, agent-idle.timer, agent-email.service, agent-email.timer]
+
+- name: Enable the desktop at boot
+  ansible.builtin.systemd_service:
+    name: lightdm
+    enabled: true
+    state: restarted
+
+- name: Check for pending reboot
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: reboot_required
+
+- name: Boot the upgraded system before acceptance
+  ansible.builtin.reboot:
+  when: reboot_required.stat.exists
+
+- name: Keep user services available across SSH logout
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, '{{ deployment.unix_user }}']
+    creates: "/var/lib/systemd/linger/{{ deployment.unix_user }}"
+
+- name: Provision user service manager
+  ansible.builtin.systemd_service:
+    name: "user@{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}.service"
+    state: started
+
+- name: Reload editable user services
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+
+- name: Enable only the desktop browser and DSH before acceptance
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.systemd_service:
+    scope: user
+    name: "{{ item }}"
+    enabled: true
+    state: restarted
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+  loop: [brave-agent.service, dsh.service]
+
+- name: Create installation state directory
+  ansible.builtin.file:
+    path: /var/lib/agent-vm
+    state: directory
+    mode: '0700'
+
+- name: Mark installation ready for acceptance
+  ansible.builtin.copy:
+    dest: /var/lib/agent-vm/installed
+    content: "{{ deployment.session_name }}\n"
+    mode: '0600'
+
+- ansible.builtin.set_fact:
+    installation_complete: true

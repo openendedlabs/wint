@@ -1,0 +1,3 @@
+- name: Wait for first-boot cloud-init
+  ansible.builtin.command: cloud-init status --wait
+  changed_when: false
