@@ -1,0 +1,45 @@
+<domain type='kvm'>
+  <name>{{ settings.host.vm_name | e }}</name>
+{% if libvirt_domain_uuid | default('') %}
+  <uuid>{{ libvirt_domain_uuid }}</uuid>
+{% endif %}
+  <memory unit='MiB'>{{ settings.host.memory_mib }}</memory>
+  <vcpu>{{ settings.host.vcpus }}</vcpu>
+  <os><type arch='x86_64' machine='q35'>hvm</type><boot dev='hd'/></os>
+  <features><acpi/><apic/></features><cpu mode='host-passthrough'/>
+  <clock offset='utc'/><on_poweroff>destroy</on_poweroff>
+  <on_reboot>restart</on_reboot><on_crash>destroy</on_crash>
+  <devices>
+    <emulator>/usr/bin/qemu-system-x86_64</emulator>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2' discard='unmap'/>
+      <source file='{{ settings.host.disk_dir | e }}/disk.qcow2'/><target dev='vda' bus='virtio'/>
+    </disk>
+    <disk type='file' device='cdrom'>
+      <driver name='qemu' type='raw'/><source file='{{ settings.host.disk_dir | e }}/seed.iso'/>
+      <target dev='sda' bus='sata'/><readonly/>
+    </disk>
+    <interface type='network'>
+      <mac address='{{ settings.network.guest_mac }}'/><source network='{{ settings.network.name | e }}'/>
+      <model type='virtio'/>
+      <filterref filter='{{ settings.host.vm_name }}-internet'><parameter name='IP' value='{{ settings.network.guest_ip }}'/></filterref>
+    </interface>
+    <!-- Let libvirt allocate the socket in its private runtime directory.
+         QEMU can read the disk directory but cannot create files there. -->
+    <graphics type='spice' autoport='no'><listen type='socket'/>
+      <clipboard copypaste='no'/><filetransfer enable='no'/>
+    </graphics>
+    <video><model type='virtio' heads='1' primary='yes'/></video>
+    <input type='tablet' bus='usb'/><controller type='usb' model='qemu-xhci'/>
+    <channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel>
+    <console type='pty'/><serial type='pty'/><memballoon model='virtio'/><rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>
+    <!-- Dedicated phone only. No spicevmc, USB redirection, filesystems or host sockets. -->
+    <hostdev mode='subsystem' type='usb' managed='yes'>
+      <source startupPolicy='optional'>
+        <vendor id='0x{{ phone_device.vendor }}'/><product id='0x{{ phone_device.product }}'/>
+        <address bus='{{ phone_device.bus }}' device='{{ phone_device.device }}'/>
+      </source>
+      <alias name='ua-agent-vm-phone'/>
+    </hostdev>
+  </devices>
+</domain>

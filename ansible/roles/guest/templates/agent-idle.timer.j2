@@ -1,0 +1,11 @@
+[Unit]
+Description=Agent idle poll (disable --now to replace)
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+AccuracySec=1s
+Unit=agent-idle.service
+
+[Install]
+WantedBy=timers.target

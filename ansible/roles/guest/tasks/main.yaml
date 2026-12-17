@@ -1,0 +1,405 @@
+---
+- name: Require specified guest operating system
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '26.04'
+    fail_msg: This role requires the verified Ubuntu 26.04 cloud image.
+
+- name: Wait for first-boot cloud-init
+  ansible.builtin.command: cloud-init status --wait
+  register: cloud_init_status
+  # 2 means completed with recoverable warnings (including an older seed's
+  # schema warning). Actual cloud-init failures return 1 and remain fatal.
+  failed_when: cloud_init_status.rc not in [0, 2]
+  changed_when: false
+
+- name: Look up guest UID
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ deployment.unix_user }}"
+
+- name: Inspect existing editable service definitions
+  ansible.builtin.stat:
+    path: "{{ guest_home }}/.config/systemd/user/{{ item.name }}"
+  loop: "{{ runtime_units }}"
+  register: previous_unit_files
+
+- name: Remember active user services without changing enablement
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: [systemctl, --user, is-active, '{{ item.item.name }}']
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+  loop: "{{ previous_unit_files.results }}"
+  when: item.stat.exists
+  register: previous_unit_states
+  changed_when: false
+  failed_when: false
+
+- name: Stop existing runtime during package and configuration replacement
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.systemd_service:
+    scope: user
+    name: "{{ item.item.item.name }}"
+    state: stopped
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+  loop: "{{ previous_unit_states.results }}"
+  when: item.rc | default(1) == 0
+
+- name: Install Xorg desktop and ordinary development/document tools
+  ansible.builtin.apt:
+    name: [xfce4, xfce4-terminal, xorg, lightdm, dbus-x11, xauth, xdotool, x11-utils, openssh-server, qemu-guest-agent, sudo, git, curl, ca-certificates, gpg, python3, python3-venv, python3-pip, pipx, build-essential, pkg-config, libsecret-1-dev, adb, android-sdk-platform-tools-common, jq, ripgrep, tmux, poppler-utils, libreoffice, pandoc, fonts-dejavu, unzip]
+    state: present
+    update_cache: true
+
+- name: Give the guest account ordinary ADB USB permissions
+  ansible.builtin.user:
+    name: "{{ deployment.unix_user }}"
+    groups: [sudo, plugdev]
+    append: true
+
+- name: Configure guest timezone
+  community.general.timezone:
+    name: "{{ deployment.timezone }}"
+
+- name: Prepare desktop configuration directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop: [/etc/lightdm/lightdm.conf.d, /etc/brave/policies/managed]
+
+- name: Configure persistent Xorg desktop
+  ansible.builtin.copy:
+    content: "[Seat:*]\nautologin-user={{ deployment.unix_user }}\nautologin-user-timeout=0\nuser-session=xfce\nxserver-command=X -nolisten tcp\n"
+    dest: /etc/lightdm/lightdm.conf.d/50-agent-vm.conf
+    mode: '0644'
+
+- name: Preserve the first-boot P-384 and hybrid-only SSH policy
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-agent-vm.conf
+    mode: '0644'
+    validate: /usr/sbin/sshd -t -f %s
+  register: guest_ssh_policy
+
+- name: Validate the complete guest SSH daemon configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Reload SSH after a validated policy change
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: guest_ssh_policy.changed
+
+- name: Install verified Brave apt repository key
+  ansible.builtin.get_url:
+    url: https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
+    checksum: "sha256:{{ brave_repository_key_sha256 }}"
+    dest: /usr/share/keyrings/brave-browser-archive-keyring.gpg
+    mode: '0644'
+
+- name: Configure signed Brave repository for its keyring dependency
+  ansible.builtin.copy:
+    content: "Types: deb\nURIs: https://brave-browser-apt-release.s3.brave.com/\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /usr/share/keyrings/brave-browser-archive-keyring.gpg\n"
+    dest: /etc/apt/sources.list.d/brave-browser.sources
+    mode: '0644'
+
+- name: Install pinned Brave deb verified against official package SHA256
+  ansible.builtin.get_url:
+    url: "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_{{ brave_version }}_amd64.deb"
+    checksum: "sha256:{{ brave_sha256 }}"
+    dest: /var/cache/brave-browser.deb
+    mode: '0644'
+
+- name: Install Brave dependencies and package
+  ansible.builtin.apt:
+    deb: /var/cache/brave-browser.deb
+    update_cache: true
+
+- name: Require Bitwarden extension in the single Brave profile
+  ansible.builtin.copy:
+    content: "{{ {'ExtensionInstallForcelist': [bitwarden_extension_id + ';https://clients2.google.com/service/update2/crx'], 'BrowserSignin': 0, 'SyncDisabled': true} | to_nice_json }}"
+    dest: /etc/brave/policies/managed/agent-vm.json
+    mode: '0644'
+
+- name: Download exact Node runtime
+  ansible.builtin.get_url:
+    url: "https://nodejs.org/dist/v{{ node_version }}/node-v{{ node_version }}-linux-x64.tar.xz"
+    checksum: "sha256:{{ node_sha256 }}"
+    dest: /var/cache/agent-vm-node.tar.xz
+    mode: '0644'
+
+- name: Unpack verified Node runtime
+  ansible.builtin.unarchive:
+    src: /var/cache/agent-vm-node.tar.xz
+    dest: /opt
+    remote_src: true
+    creates: "/opt/node-v{{ node_version }}-linux-x64/bin/node"
+
+- name: Expose Node binaries
+  ansible.builtin.file:
+    src: "/opt/node-v{{ node_version }}-linux-x64/bin/{{ item }}"
+    dest: "/usr/local/bin/{{ item }}"
+    state: link
+  loop: [node, npm, npx]
+
+- name: Install pinned uv into an isolated system environment
+  ansible.builtin.pip:
+    name: "uv=={{ uv_version }}"
+    virtualenv: /opt/agent-vm-uv
+    virtualenv_command: python3 -m venv
+
+- name: Create guest-owned private/runtime directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0700'
+  loop:
+    - "{{ guest_source }}"
+    - "{{ guest_home }}/.dsh"
+    - "{{ guest_config }}"
+    - "{{ guest_home }}/.config/bitwarden"
+    - "{{ guest_home }}/.local/state/agent-vm"
+    - "{{ guest_home }}/.local/share/brave-agent"
+    - "{{ guest_home }}/.config/systemd/user"
+    - "{{ guest_home }}/workspace"
+
+- name: Copy reusable source only, without private or generated files
+  ansible.builtin.copy:
+    src: "{{ source_root }}/{{ item }}"
+    dest: "{{ guest_source }}/"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: preserve
+  loop: [bootstrap, plugins, config, prompts, patches, package.json, package-lock.json, pyproject.toml, uv.lock]
+
+- name: Install locked Node plugins and tools
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: [npm, ci, --ignore-scripts, --no-audit, --no-fund]
+    chdir: "{{ guest_source }}"
+  # npm ci is intentionally repeatable; no credentials/config are in this tree.
+  changed_when: true
+
+- name: Apply hash-guarded fix for DSH pending-input preservation on shutdown
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: [python3, '{{ guest_source }}/config/patch-dsh.py']
+  changed_when: false
+
+- name: Expose Bitwarden CLI
+  ansible.builtin.file:
+    src: "{{ guest_source }}/node_modules/.bin/bw"
+    dest: /usr/local/bin/bw
+    state: link
+
+- name: Install locked Python extraction dependencies
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: [/opt/agent-vm-uv/bin/uv, sync, --locked, --python, "{{ python_version }}", --group, extraction, --group, office, --no-dev]
+    chdir: "{{ guest_source }}"
+  changed_when: true
+
+- name: Install local Chromium extraction dependencies
+  ansible.builtin.command:
+    argv: ["{{ guest_source }}/.venv/bin/python", -m, playwright, install-deps, chromium]
+  changed_when: true
+
+- name: Install extraction browser for the guest account
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: ["{{ guest_source }}/.venv/bin/python", -m, playwright, install, chromium]
+  changed_when: true
+
+- name: Load external credentials without exporting or logging values
+  ansible.builtin.set_fact:
+    private_secrets: "{{ lookup('ansible.builtin.file', source_root + '/../.env') | deployment_secrets }}"
+  no_log: true
+
+- name: Inspect existing DSH credentials before updating owner-managed references
+  ansible.builtin.stat:
+    path: "{{ guest_home }}/.dsh/.credentials.yaml"
+  register: existing_credentials
+  no_log: true
+
+- name: Read existing DSH credentials privately
+  ansible.builtin.slurp:
+    src: "{{ guest_home }}/.dsh/.credentials.yaml"
+  when: existing_credentials.stat.exists
+  register: stored_credentials
+  no_log: true
+
+- name: Preserve other references, browser signing records and account grants
+  ansible.builtin.set_fact:
+    credential_document: "{{ (stored_credentials.content | b64decode | from_yaml) if existing_credentials.stat.exists else {'version': 1, 'refs': {}} }}"
+  no_log: true
+
+- name: Provision DSH credential references
+  ansible.builtin.copy:
+    content: "{{ credential_document | combine({'version': 1, 'refs': (credential_document.refs | default({})) | combine({'FIREWORKS_API_KEY': private_secrets.FIREWORKS_API_KEY, 'BRAVE_API_KEY': private_secrets.BRAVE_API_KEY, 'KAGI_API_KEY': private_secrets.KAGI_API_KEY})}) | to_nice_yaml }}"
+    dest: "{{ guest_home }}/.dsh/.credentials.yaml"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Provision locked-vault startup credentials
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "{{ item.path }}"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  loop:
+    - {path: '{{ guest_config }}/gmail-app-password', value: '{{ private_secrets.GMAIL_APP_PASSWORD }}'}
+    - {path: '{{ guest_home }}/.config/bitwarden/master-password', value: '{{ private_secrets.BITWARDEN_MASTER_PASSWORD }}'}
+  no_log: true
+  diff: false
+
+- name: Generate the persistent machine token only if absent
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "import os,secrets; p='{{ guest_config }}/dsh-machine-token'; f=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); os.write(f,secrets.token_hex(32).encode()); os.close(f)"
+    creates: "{{ guest_config }}/dsh-machine-token"
+  no_log: true
+
+- name: Enforce machine token permissions across reprovision
+  ansible.builtin.file:
+    path: "{{ guest_config }}/dsh-machine-token"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+
+- name: Render approved prompts directly into private guest configuration
+  ansible.builtin.template:
+    src: "{{ source_root }}/prompts/{{ item }}.md.j2"
+    dest: "{{ guest_config }}/{{ item }}.md"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  loop: [system, welcome]
+  no_log: true
+  diff: false
+
+- name: Render small profile overlay
+  ansible.builtin.template:
+    src: "{{ source_root }}/config/web-profile.yaml.j2"
+    dest: "{{ guest_config }}/overlay.json"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Compose over the installed Standard Web preset
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: ["{{ guest_source }}/.venv/bin/python", '{{ guest_source }}/config/compose.py', '{{ guest_source }}/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml', '{{ guest_config }}/overlay.json', '{{ guest_config }}/system.md', '{{ guest_config }}/web-profile.yaml']
+  environment:
+    PYTHONUNBUFFERED: '1'
+  no_log: true
+  changed_when: true
+
+- name: Enforce private rendered profile
+  ansible.builtin.file:
+    path: "{{ guest_config }}/web-profile.yaml"
+    owner: "{{ deployment.unix_user }}"
+    mode: '0600'
+
+- name: Configure bootstrap/watchdogs from the same deployment values
+  ansible.builtin.template:
+    src: runtime.json.j2
+    dest: "{{ guest_config }}/runtime.json"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0600'
+  no_log: true
+  diff: false
+
+- name: Install editable user units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ guest_home }}/.config/systemd/user/{{ item }}"
+    owner: "{{ deployment.unix_user }}"
+    group: "{{ deployment.unix_user }}"
+    mode: '0644'
+  loop: [brave-agent.service, dsh.service, agent-initialize.service, agent-idle.service, agent-idle.timer, agent-email.service, agent-email.timer]
+
+- name: Enable the desktop at boot
+  ansible.builtin.systemd_service:
+    name: lightdm
+    enabled: true
+    state: started
+
+- name: Enable guest agent and SSH
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [qemu-guest-agent, ssh]
+
+- name: Keep user services available across SSH logout
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, '{{ deployment.unix_user }}']
+    creates: "/var/lib/systemd/linger/{{ deployment.unix_user }}"
+
+- name: Provision user service manager
+  ansible.builtin.systemd_service:
+    name: "user@{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}.service"
+    state: started
+
+- name: Reload editable user services
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+
+- name: Restore prior runtime activity and enable only fresh desktop/harness services
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.systemd_service:
+    scope: user
+    name: "{{ item.item.item.name }}"
+    enabled: "{{ true if not item.item.stat.exists else omit }}"
+    state: started
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+  loop: "{{ previous_unit_states.results }}"
+  when: item.rc | default(1) == 0 or (not item.item.stat.exists and item.item.item.initial)
+
+- name: Check whether first activation has already happened
+  ansible.builtin.stat:
+    path: "{{ guest_config }}/activated"
+  register: activated
+
+- name: First activation after network/device/tool/restore acceptance
+  when: settings.activation.verified | bool and not activated.stat.exists
+  block:
+    - name: Deliver welcome, then enable both starting watchdogs
+      become_user: "{{ deployment.unix_user }}"
+      ansible.builtin.systemd_service:
+        scope: user
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[deployment.unix_user][1] }}"
+      loop: [agent-initialize.service, agent-idle.timer, agent-email.timer]
+    - name: Preserve future intentional service disabling
+      ansible.builtin.copy:
+        content: "Initial activation completed. Reprovision never re-enables watchdogs.\n"
+        dest: "{{ guest_config }}/activated"
+        owner: "{{ deployment.unix_user }}"
+        mode: '0600'
+        force: false

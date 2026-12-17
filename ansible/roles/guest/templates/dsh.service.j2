@@ -1,0 +1,20 @@
+[Unit]
+Description=DSH Standard Web harness
+After=brave-agent.service
+Wants=brave-agent.service
+
+[Service]
+Type=simple
+WorkingDirectory={{ guest_source }}
+Environment=DSH_HOME={{ guest_home }}/.dsh
+Environment=DSH_PERMISSION_MODE=danger-full-access
+Environment=DISPLAY=:0
+Environment=XAUTHORITY={{ guest_home }}/.Xauthority
+Environment=PATH={{ guest_source }}/.venv/bin:{{ guest_source }}/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
+ExecStart={{ guest_source }}/node_modules/.bin/dsh --profile web --patch {{ guest_config }}/web-profile.yaml --no-open --host 127.0.0.1 --port 3080
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

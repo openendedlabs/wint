@@ -1,0 +1,7 @@
+# One policy for first boot, Ansible, and the owner's dedicated client config.
+# P-384 signatures are an interim classical measure, not post-quantum signatures.
+# This hybrid spelling is supported by the Framework's OpenSSH 9.6 client;
+# requiring it prevents silently falling back to classical-only key exchange.
+ssh_auth_algorithm: ecdsa-sha2-nistp384
+ssh_host_key_file: /etc/ssh/ssh_host_ecdsa_p384_key
+ssh_kex_algorithm: sntrup761x25519-sha512@openssh.com

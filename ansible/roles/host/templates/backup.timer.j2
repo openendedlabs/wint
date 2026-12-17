@@ -1,0 +1,11 @@
+[Unit]
+Description={{ item }} agent VM backup
+
+[Timer]
+OnCalendar={{ settings.backup[item] }} {{ settings.deployment.timezone }}
+Persistent=true
+RandomizedDelaySec=5m
+Unit=agent-vm-backup@{{ item }}.service
+
+[Install]
+WantedBy=timers.target

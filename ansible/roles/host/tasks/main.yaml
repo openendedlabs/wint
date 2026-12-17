@@ -1,0 +1,394 @@
+---
+- name: Check host KVM access before changing the host
+  ansible.builtin.stat:
+    path: /dev/kvm
+  register: kvm_device
+
+- name: Require execution on the virtualization host
+  ansible.builtin.assert:
+    that: kvm_device.stat.exists
+    fail_msg: Run this playbook on the Framework with /dev/kvm available; this environment cannot provision a VM.
+
+- name: Inspect the owner's supported SSH key exchange algorithms
+  become: false
+  ansible.builtin.command: ssh -Q kex
+  register: owner_kex
+  changed_when: false
+
+- name: Require the configured hybrid without a classical-only fallback
+  ansible.builtin.assert:
+    that: ssh_kex_algorithm in owner_kex.stdout_lines
+    fail_msg: The controller's OpenSSH must support the configured post-quantum hybrid.
+
+- name: Inspect the dedicated controller key directory
+  become: false
+  ansible.builtin.stat:
+    path: "{{ settings.host.ssh_private_key | dirname }}"
+  register: owner_key_directory
+
+- name: Create a private key directory if absent
+  become: false
+  ansible.builtin.file:
+    path: "{{ settings.host.ssh_private_key | dirname }}"
+    state: directory
+    mode: '0700'
+  when: not owner_key_directory.stat.exists
+
+- name: Inspect both files before generating the dedicated key
+  become: false
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: ['{{ settings.host.ssh_private_key }}', '{{ settings.host.ssh_public_key_file }}']
+  register: owner_key_files
+
+- name: Refuse to overwrite an orphaned public key
+  ansible.builtin.assert:
+    that: owner_key_files.results[0].stat.exists or not owner_key_files.results[1].stat.exists
+    fail_msg: A public key exists without its private key; choose a fresh dedicated key path.
+
+- name: Generate the dedicated owner P-384 key only if absent
+  become: false
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ecdsa, -b, '384', -N, '', -C, '{{ settings.host.vm_name }} owner', -f, '{{ settings.host.ssh_private_key }}']
+    creates: "{{ settings.host.ssh_private_key }}"
+  no_log: true
+
+- name: Keep the dedicated private key owner-readable only
+  become: false
+  ansible.builtin.file:
+    path: "{{ settings.host.ssh_private_key }}"
+    mode: '0600'
+
+- name: Validate the provided owner public key with OpenSSH
+  become: false
+  ansible.builtin.command:
+    argv: [ssh-keygen, -l, -f, '{{ settings.host.ssh_public_key_file }}']
+  register: owner_key_info
+  changed_when: false
+
+- name: Inspect the private key's public fingerprint without unlocking it
+  become: false
+  # With a normal filename ssh-keygen prefers an adjacent .pub file, hiding a
+  # mismatched pair. Redirection forces it to parse the private file's public
+  # header; the private bytes stay local and never enter Ansible arguments/logs.
+  ansible.builtin.shell:
+    cmd: 'ssh-keygen -l -f /dev/stdin < {{ settings.host.ssh_private_key | quote }}'
+  register: owner_private_key_info
+  changed_when: false
+
+- name: Reject a different curve or authentication algorithm
+  ansible.builtin.assert:
+    that:
+      - owner_key_info.stdout.split()[0] == '384'
+      - owner_key_info.stdout.split()[1] == owner_private_key_info.stdout.split()[1]
+      - "lookup('ansible.builtin.file', settings.host.ssh_public_key_file).split()[0] == ssh_auth_algorithm"
+    fail_msg: Supply a dedicated ECDSA P-384 key pair; existing keys are never overwritten.
+
+- name: Install the owner's VM-specific SSH client configuration
+  become: false
+  ansible.builtin.template:
+    src: ssh-client.conf.j2
+    dest: "{{ settings.host.ssh_private_key }}.config"
+    mode: '0600'
+
+- name: Install host virtualization and backup prerequisites
+  ansible.builtin.apt:
+    name: [qemu-kvm, qemu-utils, libvirt-daemon-system, libvirt-clients, virt-manager, virt-viewer, cloud-image-utils, python3-libvirt, python3-lxml, iproute2, usbutils]
+    state: present
+    update_cache: true
+
+- name: Grant the owner normal libvirt/viewer access
+  ansible.builtin.user:
+    name: "{{ ansible_facts.user_id }}"
+    groups: [libvirt, kvm]
+    append: true
+
+- name: Enable libvirt, without enabling guest autostart
+  ansible.builtin.systemd_service:
+    name: libvirtd
+    enabled: true
+    state: started
+
+- name: Inspect host addresses
+  ansible.builtin.command: ip -j address
+  register: host_addresses
+  changed_when: false
+
+- name: Inspect all routing tables including VPN routes
+  ansible.builtin.command: ip -j route show table all
+  register: host_routes
+  changed_when: false
+
+- name: Construct the single protected destination set
+  ansible.builtin.set_fact:
+    protected_cidrs: "{{ settings | protected_networks(host_addresses.stdout | from_json, host_routes.stdout | from_json) }}"
+
+- name: Resolve only the recorded dedicated phone
+  tags: [phone-reconnect]
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/discover.py {{ settings.phone.usb_serial }}"
+    executable: python3
+  register: phone_identity
+  changed_when: false
+
+- name: Record current USB bus address
+  tags: [phone-reconnect]
+  ansible.builtin.set_fact:
+    phone_device: "{{ phone_identity.stdout | from_json }}"
+
+- name: Create host VM directory
+  ansible.builtin.file:
+    path: "{{ settings.host.disk_dir }}"
+    state: directory
+    owner: root
+    group: libvirt-qemu
+    mode: '0710'
+
+- name: Download verified Ubuntu 26.04 base image
+  ansible.builtin.get_url:
+    url: "{{ settings.host.cloud_image_url }}"
+    checksum: "sha256:{{ settings.host.cloud_image_sha256 }}"
+    dest: "{{ settings.host.disk_dir }}/base.img"
+    mode: '0600'
+
+- name: Create independent disk once, with no backing-file dependency
+  ansible.builtin.command:
+    argv: [qemu-img, convert, -O, qcow2, '{{ settings.host.disk_dir }}/base.img', '{{ settings.host.disk_dir }}/disk.qcow2']
+    creates: "{{ settings.host.disk_dir }}/disk.qcow2"
+  register: created_disk
+
+- name: Set disk capacity only at creation
+  ansible.builtin.command:
+    argv: [qemu-img, resize, '{{ settings.host.disk_dir }}/disk.qcow2', '{{ settings.host.disk_gib }}G']
+  when: created_disk.changed
+
+- name: Grant QEMU access to its disk
+  ansible.builtin.file:
+    path: "{{ settings.host.disk_dir }}/disk.qcow2"
+    owner: libvirt-qemu
+    group: kvm
+    mode: '0600'
+
+- name: Render initial cloud-init only once
+  ansible.builtin.template:
+    src: user-data.j2
+    dest: "{{ settings.host.disk_dir }}/user-data"
+    mode: '0600'
+    force: false
+  no_log: true
+
+- name: Write stable NoCloud instance identity
+  ansible.builtin.copy:
+    content: "instance-id: {{ settings.host.vm_name }}-v1\nlocal-hostname: {{ settings.host.vm_name }}\n"
+    dest: "{{ settings.host.disk_dir }}/meta-data"
+    mode: '0600'
+    force: false
+
+- name: Create seed only once to preserve cloud-init instance identity
+  ansible.builtin.command:
+    argv: [cloud-localds, '{{ settings.host.disk_dir }}/seed.iso', '{{ settings.host.disk_dir }}/user-data', '{{ settings.host.disk_dir }}/meta-data']
+    creates: "{{ settings.host.disk_dir }}/seed.iso"
+
+- name: Grant QEMU read access to NoCloud
+  ansible.builtin.file:
+    path: "{{ settings.host.disk_dir }}/seed.iso"
+    owner: libvirt-qemu
+    mode: '0600'
+
+- name: Ensure the dedicated network belongs to this VM alone
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/guard-domain.py {{ settings.host.vm_name }} {{ settings.network.name }}"
+    executable: python3
+  changed_when: false
+
+- name: Read existing libvirt identities before redefining resources
+  # Libvirt generates a UUID when it is omitted, even for an existing name.
+  # Preserve assigned identities so retries update resources without undefining
+  # them or temporarily removing an active NIC's isolation filter.
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -c
+      - |
+        import json
+        import libvirt
+        conn = libvirt.open('qemu:///system')
+        try:
+            print(json.dumps({
+                'filters': {f.name(): f.UUIDString() for f in conn.listAllNWFilters(0)},
+                'networks': {n.name(): n.UUIDString() for n in conn.listAllNetworks(0)},
+                'domains': {d.name(): d.UUIDString() for d in conn.listAllDomains(0)},
+            }))
+        finally:
+            conn.close()
+  register: libvirt_identity
+  changed_when: false
+
+- name: Preserve the assigned filter, network and VM UUIDs
+  ansible.builtin.set_fact:
+    libvirt_filter_uuid: "{{ (libvirt_identity.stdout | from_json).filters.get(settings.host.vm_name + '-internet', '') }}"
+    libvirt_network_uuid: "{{ (libvirt_identity.stdout | from_json).networks.get(settings.network.name, '') }}"
+    libvirt_domain_uuid: "{{ (libvirt_identity.stdout | from_json).domains.get(settings.host.vm_name, '') }}"
+
+- name: Apply authoritative filter through libvirt lifecycle
+  ansible.builtin.command:
+    argv: [virsh, -c, 'qemu:///system', nwfilter-define, /dev/stdin]
+    stdin: "{{ lookup('ansible.builtin.template', 'filter.xml.j2') }}"
+  changed_when: true
+
+- name: Define isolated NAT network
+  # virt_net's "define" only creates missing networks and ignores later XML
+  # changes. Preserve the UUID and update the persistent definition explicitly.
+  # Topology changes to a running network take effect at its next restart.
+  ansible.builtin.command:
+    argv: [virsh, -c, 'qemu:///system', net-define, /dev/stdin]
+    stdin: "{{ lookup('ansible.builtin.template', 'network.xml.j2') }}"
+  changed_when: true
+
+- name: Start NAT network
+  community.libvirt.virt_net:
+    name: "{{ settings.network.name }}"
+    state: active
+    autostart: true
+
+- name: Define VM with its filter and dedicated USB identity
+  community.libvirt.virt:
+    command: define
+    xml: "{{ lookup('ansible.builtin.template', 'domain.xml.j2') }}"
+    autostart: false
+
+- name: Install event-driven dedicated phone reattachment
+  tags: [phone-reconnect]
+  block:
+    - name: Create private phone helper and configuration directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: [/usr/local/lib/agent-vm/phone, /etc/agent-vm]
+
+    - name: Install phone discovery and reattachment helpers
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/usr/local/lib/agent-vm/phone/{{ item }}"
+        mode: '0700'
+      loop: [discover.py, reattach-phone.py]
+
+    - name: Record the sole authorized USB identity
+      ansible.builtin.copy:
+        content: "{{ {'vm_name': settings.host.vm_name, 'usb_serial': settings.phone.usb_serial, 'vendor': phone_device.vendor, 'product': phone_device.product} | to_nice_json }}"
+        dest: /etc/agent-vm/phone.json
+        mode: '0600'
+
+    - name: Install phone reattachment oneshot
+      ansible.builtin.template:
+        src: phone-reattach.service.j2
+        dest: /etc/systemd/system/agent-vm-phone-reattach.service
+        mode: '0644'
+
+    - name: Install exact-serial USB event rule
+      ansible.builtin.template:
+        src: phone.rules.j2
+        dest: /etc/udev/rules.d/90-agent-vm-phone.rules
+        mode: '0644'
+
+    - name: Reload service and udev definitions
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Reload USB event rules
+      ansible.builtin.command: udevadm control --reload-rules
+      changed_when: false
+
+    - name: Reconcile the current phone without starting a stopped VM
+      ansible.builtin.command: /usr/bin/python3 /usr/local/lib/agent-vm/phone/reattach-phone.py
+      register: phone_reconcile
+      changed_when: (phone_reconcile.stdout | from_json).changed
+
+- name: Start a new VM or an explicitly requested provisioning retry
+  community.libvirt.virt:
+    name: "{{ settings.host.vm_name }}"
+    state: running
+  # A failed first start leaves an existing disk. Explicit retries may start it;
+  # ordinary reprovisioning still respects an intentionally stopped VM.
+  when: created_disk.changed or (start_vm_for_provisioning | default(false) | bool)
+
+- name: Verify the running domain actually uses the isolation policy
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/guard-domain.py {{ settings.host.vm_name }} {{ settings.network.name }} verify"
+    executable: python3
+  changed_when: false
+
+- name: Wait for owner SSH through gateway-initiated connection
+  ansible.builtin.wait_for:
+    host: "{{ settings.network.guest_ip }}"
+    port: 22
+    timeout: 600
+
+  tags: [guest-access]
+
+- name: Read guest SSH host public key through QEMU Guest Agent
+  ansible.builtin.script:
+    cmd: "{{ role_path }}/files/read-host-key.py {{ settings.host.vm_name }} {{ settings.network.guest_ip }} {{ ssh_host_key_file }}.pub"
+    executable: python3
+  register: guest_host_key
+  until: guest_host_key.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+
+  tags: [guest-access]
+
+- name: Enroll the hypervisor-verified guest host key for the controller
+  become: false
+  ansible.builtin.known_hosts:
+    name: "{{ settings.network.guest_ip }}"
+    key: "{{ guest_host_key.stdout | trim }}"
+    state: present
+
+  tags: [guest-access]
+
+- name: Create private host backup configuration
+  ansible.builtin.file:
+    path: /etc/agent-vm
+    state: directory
+    mode: '0700'
+
+- name: Install shared backup script
+  ansible.builtin.copy:
+    src: "{{ source_root }}/backup/backup.py"
+    dest: /usr/local/sbin/agent-vm-backup
+    mode: '0700'
+
+- name: Create private backup destination
+  ansible.builtin.file:
+    path: "{{ settings.backup.destination }}"
+    state: directory
+    mode: '0700'
+
+- name: Configure backups
+  ansible.builtin.copy:
+    content: "{{ {'vm_name': settings.host.vm_name, 'destination': settings.backup.destination, 'qemu_user': qemu_user} | to_nice_json }}"
+    dest: /etc/agent-vm/backup.json
+    mode: '0600'
+
+- name: Install backup service
+  ansible.builtin.template:
+    src: backup.service.j2
+    dest: /etc/systemd/system/agent-vm-backup@.service
+    mode: '0644'
+
+- name: Install three backup timers
+  ansible.builtin.template:
+    src: backup.timer.j2
+    dest: "/etc/systemd/system/agent-vm-backup-{{ item }}.timer"
+    mode: '0644'
+  loop: [daily, weekly, monthly]
+
+- name: Enable three independent schedules
+  ansible.builtin.systemd_service:
+    name: "agent-vm-backup-{{ item }}.timer"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [daily, weekly, monthly]

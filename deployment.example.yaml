@@ -1,0 +1,55 @@
+# Supply a private copy outside this repository; null means required, not a default.
+# One parameter set prevents prompt identity and service configuration from diverging.
+# signup_gender_preferences is an ordered prose phrase to preserve the approved wording.
+agent:
+  name: null
+  nickname: null
+  email: null
+  phone_number: null
+  signup_birthdate: null
+  signup_gender_preferences: null
+owner:
+  name: null
+  email: null
+  managed_domain: null
+vault:
+  owner_managed_folder: null
+  self_managed_folder: null
+deployment:
+  unix_user: null
+  session_name: null
+  timezone: null
+
+# Runtime hardware and private host paths. Keep images/backups out of sync roots.
+host:
+  vm_name: agent-vm
+  memory_mib: 11264
+  vcpus: 4
+  disk_gib: 100
+  disk_dir: null
+  cloud_image_url: null             # Ubuntu 26.04 amd64 .img
+  cloud_image_sha256: null          # Verify signed SHA256SUMS before supplying
+  # Dedicated ECDSA P-384 pair outside sync storage. Provisioning generates it
+  # if absent, never overwrites an existing key, and keeps private mode 0600.
+  ssh_private_key: null
+  ssh_public_key_file: null         # Exactly ssh_private_key + '.pub'
+network:
+  name: agent-vm
+  bridge: virbr-agent
+  gateway: 192.168.127.1
+  netmask: 255.255.255.0
+  guest_ip: 192.168.127.2
+  guest_mac: '52:54:00:71:25:02'
+  # Include public/hairpin router management and public host addresses here.
+  # Interface addresses and non-default local/VPN routes are added automatically.
+  protected_cidrs: []
+phone:
+  usb_serial: null
+backup:
+  destination: null
+  daily: '*-*-* 03:15:00'
+  weekly: 'Sun *-*-* 04:15:00'
+  monthly: '*-*-01 05:15:00'
+# No model call or mail forwarding until physical isolation and tools pass.
+activation:
+  verified: false

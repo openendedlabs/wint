@@ -1,0 +1,67 @@
+<!-- A single authoritative per-NIC policy. "out" means FROM the guest.
+     Ethernet (mac/arp/ip) and IPv4 (tcp/udp/all) rules run in separate
+     ebtables/iptables stages. Admission at one stage cannot bypass the other.
+     Only DHCP bypasses connection tracking: a broadcast request's unicast or
+     broadcast offer is not an ordinary reverse flow. Explicit state tests
+     prevent unsolicited packets from matching the general return rule.
+     DNS/DHCP/owner SSH are narrow exceptions before protected-destination drops.
+     The last rule also drops VLANs, IPv6 and unknown EtherTypes. -->
+<filter name='{{ settings.host.vm_name }}-internet' chain='root'>
+{% if libvirt_filter_uuid | default('') %}
+  <uuid>{{ libvirt_filter_uuid }}</uuid>
+{% endif %}
+  <rule action='drop' direction='out' priority='-1000'>
+    <mac match='no' srcmacaddr='$MAC'/>
+  </rule>
+  <rule action='accept' direction='out' priority='-950'>
+    <arp arpsrcmacaddr='$MAC' arpsrcipaddr='$IP' arpdstipaddr='{{ settings.network.gateway }}'/>
+  </rule>
+  <rule action='accept' direction='out' priority='-949'>
+    <arp opcode='Request' arpsrcmacaddr='$MAC' arpsrcipaddr='0.0.0.0' arpdstipaddr='$IP'/>
+  </rule>
+  <rule action='accept' direction='in' priority='-940'>
+    <arp arpsrcipaddr='{{ settings.network.gateway }}' arpdstipaddr='$IP'/>
+  </rule>
+  <!-- Ethernet stage: DHCP precedes source-IP validation. Admit other IPv4
+       only with this NIC's assigned IP; IPv4 policy below remains mandatory. -->
+  <rule action='accept' direction='out' priority='-930'>
+    <ip srcipaddr='0.0.0.0' dstipaddr='255.255.255.255' protocol='udp' srcportstart='68' dstportstart='67'/>
+  </rule>
+  <rule action='accept' direction='in' priority='-920'>
+    <ip srcipaddr='{{ settings.network.gateway }}' protocol='udp' srcportstart='67' dstportstart='68'/>
+  </rule>
+  <rule action='accept' direction='out' priority='-910'><ip srcipaddr='$IP'/></rule>
+  <rule action='accept' direction='in' priority='-910'><ip dstipaddr='$IP'/></rule>
+  <!-- IPv4 stage: narrow gateway exceptions, protected destinations, then
+       public connections/established replies. No broad gateway exemption. -->
+  <rule action='accept' direction='out' priority='-930' statematch='false'>
+    <udp srcipaddr='0.0.0.0' dstipaddr='255.255.255.255' srcportstart='68' dstportstart='67'/>
+  </rule>
+  <rule action='accept' direction='out' priority='-929' statematch='false'>
+    <udp srcipaddr='$IP' dstipaddr='{{ settings.network.gateway }}' srcportstart='68' dstportstart='67'/>
+  </rule>
+  <rule action='accept' direction='in' priority='-920' statematch='false'>
+    <udp srcipaddr='{{ settings.network.gateway }}' srcportstart='67' dstportstart='68'/>
+  </rule>
+{% for protocol in ['tcp', 'udp'] %}
+  <rule action='accept' direction='out' priority='-900'>
+    <{{ protocol }} srcipaddr='$IP' dstipaddr='{{ settings.network.gateway }}' dstportstart='53'/>
+  </rule>
+{% endfor %}
+  <rule action='accept' direction='in' priority='-890'>
+    <tcp srcipaddr='{{ settings.network.gateway }}' dstipaddr='$IP' dstportstart='22' state='NEW,ESTABLISHED'/>
+  </rule>
+  <rule action='accept' direction='out' priority='-889'>
+    <tcp srcipaddr='$IP' dstipaddr='{{ settings.network.gateway }}' srcportstart='22' state='ESTABLISHED'/>
+  </rule>
+{% for cidr in protected_cidrs %}
+  <rule action='drop' direction='out' priority='-800'>
+    <all dstipaddr='{{ cidr.split('/')[0] }}' dstipmask='{{ cidr.split('/')[1] }}'/>
+  </rule>
+{% endfor %}
+  <rule action='accept' direction='out' priority='100'><all srcipaddr='$IP' state='NEW,ESTABLISHED,RELATED'/></rule>
+  <rule action='accept' direction='in' priority='110'><all dstipaddr='$IP' state='ESTABLISHED,RELATED'/></rule>
+  <rule action='drop' direction='inout' priority='1000'><all/></rule>
+  <!-- Ethernet default also rejects IPv6, VLANs and unknown EtherTypes. -->
+  <rule action='drop' direction='inout' priority='1000'/>
+</filter>

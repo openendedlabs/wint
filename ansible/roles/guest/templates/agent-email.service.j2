@@ -1,0 +1,12 @@
+[Unit]
+Description=Agent email mechanism (guest editable)
+After=dsh.service
+Wants=dsh.service
+
+[Service]
+Type=oneshot
+WorkingDirectory={{ guest_source }}
+Environment=AGENT_VM_CONFIG={{ guest_config }}/runtime.json
+ExecStart={{ guest_source }}/.venv/bin/python -m bootstrap.email
+UMask=0077
+TimeoutStartSec=5min

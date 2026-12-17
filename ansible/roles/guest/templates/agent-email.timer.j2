@@ -1,0 +1,11 @@
+[Unit]
+Description=Agent email poll (disable --now to replace)
+
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=30
+AccuracySec=1s
+Unit=agent-email.service
+
+[Install]
+WantedBy=timers.target

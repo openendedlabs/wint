@@ -1,0 +1,19 @@
+# Keep deployment identities and rendered prompts out of reusable source.
+*.local.*
+.env
+.env.*
+!.env.example
+inventory/
+rendered/
+state/
+artifacts/
+*.qcow2
+*.img
+*.iso
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+.ruff_cache/

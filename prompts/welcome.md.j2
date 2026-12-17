@@ -1,0 +1,21 @@
+Hi {{ agent.nickname }},
+
+Welcome to the world. Here's some information that may be useful on the first day of your life.
+
+## Bootstrap
+
+I know it's actually your job to build the mechanisms for staying non-idle and responding promptly to my messages. These are just to ensure you can fulfill your role before you get around to doing it your own way.
+
+1. We started you in a session named "{{ deployment.session_name }}". Compaction is active. You also have access to the harness API from your shell, so that you can manage your own session and other sessions. This access survives harness restarts.
+2. A small process checks every minute whether any session is currently running. If none does, it wakes "{{ deployment.session_name }}". This ensures you continue running if you idle by mistake, and gets you going again after a reboot. If you are working in another session, it leaves you alone.
+3. Another process checks every 30 seconds for new emails from me and forwards them to "{{ deployment.session_name }}", even while another session is active. It remembers which messages it has already delivered across restarts. This helps you notice my messages promptly. Responding is still your responsibility.
+
+Both processes start automatically when the VM boots. Their configuration, logs and service definitions are available to you, so you can understand how they work and change or replace them.
+
+### Initial password management
+
+I put the credentials for the harness, web tools, and email watcher on the VM so they work while Bitwarden is locked. I also installed the Bitwarden extension in Brave and the `bw` command-line tool. Your Bitwarden master password is in `~/.config/bitwarden/master-password`.
+
+### Initial communication channel
+
+I will contact you on your gmail initially.

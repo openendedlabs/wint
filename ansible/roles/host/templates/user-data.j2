@@ -1,0 +1,39 @@
+#cloud-config
+hostname: {{ settings.host.vm_name }}
+users:
+  - name: {{ settings.deployment.unix_user }}
+    groups: [sudo]
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: 'ALL=(ALL) NOPASSWD:ALL'
+    ssh_authorized_keys:
+      - {{ lookup('ansible.builtin.file', settings.host.ssh_public_key_file) | to_json }}
+ssh_pwauth: false
+disable_root: true
+# The normal cloud-init ECDSA generator defaults to P-256. Generate our own
+# P-384 key on the guest; no private host key enters the seed or controller.
+ssh_deletekeys: true
+# An explicit empty key mapping suppresses automatic generation. An empty
+# ssh_genkeytypes list works at runtime but violates cloud-init 26.2's schema.
+ssh_keys: {}
+write_files:
+  - path: /etc/ssh/sshd_config.d/00-agent-vm.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+{{ lookup('ansible.builtin.template', playbook_dir + '/roles/guest/templates/sshd.conf.j2') | indent(6, true) }}
+package_update: true
+packages: [qemu-guest-agent, openssh-server, python3]
+runcmd:
+  - - /bin/bash
+    - -ec
+    - |
+        if [ ! -f {{ ssh_host_key_file }} ]; then
+          /usr/bin/ssh-keygen -q -t ecdsa -b 384 -N '' -f {{ ssh_host_key_file }}
+        fi
+        # ssh.service normally creates its RuntimeDirectory. Its earlier start
+        # may have failed before our host key existed, removing that directory.
+        /usr/bin/install -d -m 0755 /run/sshd
+        /usr/sbin/sshd -t
+        systemctl restart ssh.service
+        systemctl enable --now qemu-guest-agent.service

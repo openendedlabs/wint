@@ -1,0 +1,14 @@
+[Unit]
+Description=Persistent Brave profile on the SPICE Xorg desktop
+StartLimitIntervalSec=0
+
+[Service]
+Environment=DISPLAY=:0
+Environment=XAUTHORITY={{ guest_home }}/.Xauthority
+ExecStart=/usr/bin/brave-browser --user-data-dir={{ guest_home }}/.local/share/brave-agent --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --no-first-run
+Restart=on-failure
+RestartSec=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

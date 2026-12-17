@@ -1,0 +1,26 @@
+{
+  "@deepseek-ai/dsh-agent-loop/lib/index.js": {
+    "before": "5c1ba7c50977f2fa1a3e0ff0774472d3d0433386f28e14c75d1e61a7a2d69d91",
+    "after": "369309d993df16d9fb5fdde9fc0729866c69889e2cf626b98f8ad8b6a267a515",
+    "old": "machine.cancel({ kind: \"disposed\" }, { keepInbox: !ready });",
+    "new": "machine.cancel({ kind: \"disposed\" }, { keepInbox: true });"
+  },
+  "@deepseek-ai/dsh-agent-loop/src/index.ts": {
+    "before": "06ce9bbbbc445a221da4b3d21563304e9d482b8bf983f8ef3d5143a926b5c489",
+    "after": "f8378c5d3d48417978adadc8844a78063b8286adb633ac55d0e47cb20d53d7a4",
+    "old": "machine.cancel({ kind: 'disposed' }, { keepInbox: !ready })",
+    "new": "machine.cancel({ kind: 'disposed' }, { keepInbox: true })"
+  },
+  "@deepseek-ai/dsh-api-session-controller/lib/index.js": {
+    "before": "46b5f5f976e9b780bfca2e74a3fb64c8eb700b6927e5f92c71b86d3b290c4560",
+    "after": "8a50dc927ab5a13688a7d99069347f6d0540b547d10dfb318ea27dec6f8dd03d",
+    "old": "return this.commands.prompt(request, source);",
+    "new": "const acceptance = await this.commands.prompt(request, source);\n            const admittedAgent = this.ctx.agents.get(request.sessionId);\n            if (!admittedAgent || !await this.ctx.sessions.flush(admittedAgent.session)) throw new Error(\"Prompt persistence did not acknowledge\");\n            return acceptance;"
+  },
+  "@deepseek-ai/dsh-api-session-controller/src/index.ts": {
+    "before": "b9dceae913d0b319ca8b99d4250f713964e3ab593b76f63b0e99c95417abee27",
+    "after": "06394219a6f0c05618cf75b79b9d294605fb5587de8010fde03fe47b794f0d1e",
+    "old": "return this.commands.prompt(request, source)",
+    "new": "const acceptance = await this.commands.prompt(request, source);\n            const admittedAgent = this.ctx.agents.get(request.sessionId);\n            if (!admittedAgent || !await this.ctx.sessions.flush(admittedAgent.session)) throw new Error(\"Prompt persistence did not acknowledge\");\n            return acceptance;"
+  }
+}

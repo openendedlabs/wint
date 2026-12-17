@@ -1,0 +1,11 @@
+{
+  "name": "@agent-vm/machine-auth",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "private": true
+}
