@@ -224,7 +224,7 @@
 
 - name: Load external credentials without exporting or logging values
   ansible.builtin.set_fact:
-    private_secrets: "{{ lookup('ansible.builtin.file', source_root + '/../.env') | deployment_secrets }}"
+    private_secrets: "{{ lookup('ansible.builtin.file', source_root + '/.env') | deployment_secrets }}"
   no_log: true
 
 - name: Provision DSH credential references

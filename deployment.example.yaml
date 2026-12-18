@@ -1,4 +1,4 @@
-# Supply a private copy outside this repository. Fill null fields unless marked optional.
+# Copy to deployment.local.yaml in the repository root. Fill null fields unless marked optional.
 # One parameter set prevents prompt identity and service configuration from diverging.
 # signup_gender_preferences is an ordered prose phrase to preserve the approved wording.
 agent:

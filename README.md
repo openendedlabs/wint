@@ -6,7 +6,7 @@ backups. The agent owns the Xfce desktop, DSH Standard profile and editable watc
 after one-time activation.
 
 Start with [operations](docs/operations.md) and a private copy of
-[deployment.example.yaml](deployment.example.yaml) outside this checkout.
+[deployment.example.yaml](deployment.example.yaml) named `deployment.local.yaml` in the repository root.
 [Architecture](docs/architecture.md) covers the trust boundaries and delivery
 limitations. [Suspend trials](docs/suspend-trials.md) must precede a temporary
 stop helper. Use ordinary shutdown until then.

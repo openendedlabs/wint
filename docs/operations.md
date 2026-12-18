@@ -7,9 +7,9 @@ sudo available. The host role installs prerequisites and leaves system-wide
 upgrades to the owner. Use a clean, committed checkout. Provisioning exports
 the runtime from that commit and records its hash in the welcome note.
 
-Copy [deployment.example.yaml](../deployment.example.yaml) to
-`../deployment.local.yaml` relative to the repository root. Fill the required
-fields and protect this file and `../.env` with mode 0600. Set
+In the repository root, copy [deployment.example.yaml](../deployment.example.yaml)
+to `deployment.local.yaml` and fill the required fields. Git ignores both
+`deployment.local.yaml` and `.env`. Protect both files with mode 0600. Set
 `FIREWORKS_API_KEY`, `BRAVE_API_KEY`, `KAGI_API_KEY`, `GMAIL_APP_PASSWORD`
 and `BITWARDEN_MASTER_PASSWORD` in the dotenv file. Ansible parses it without
 shell evaluation. Keep debug and diff logging off.

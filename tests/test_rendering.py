@@ -76,8 +76,8 @@ def test_approved_system_and_welcome(settings):
         "journalctl --user",
     ):
         assert required in welcome
-    private = ROOT.parent / "deployment.local.yaml"
-    original = ROOT.parent / "spec/prompt.md"
+    private = ROOT / "deployment.local.yaml"
+    original = ROOT / "archive/spec/prompt.md"
     if private.exists() and original.exists():
         current = yaml.safe_load(private.read_text())
         assert render("system", current) == original.read_text(), "Approved system prompt changed"

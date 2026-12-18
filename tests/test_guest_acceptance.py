@@ -25,9 +25,7 @@ pytestmark = [
 
 @pytest.fixture
 def live_settings():
-    return yaml.safe_load(
-        Path(os.environ.get("DEPLOYMENT_FILE", ROOT.parent / "deployment.local.yaml")).read_text()
-    )
+    return yaml.safe_load(Path(os.environ.get("DEPLOYMENT_FILE", ROOT / "deployment.local.yaml")).read_text())
 
 
 def guest(config, *args, timeout=30, ssh_options=()):
