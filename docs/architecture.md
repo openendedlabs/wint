@@ -1,6 +1,6 @@
 # Architecture
 
-## Framework
+## Virtualization host
 
 The host role manages a single libvirt deployment. It owns NoCloud, QEMU Guest
 Agent, SSH enrollment, phone assignment, network policy and disk backups. Defaults
@@ -110,7 +110,7 @@ Inspection takes the same lock, verifies the stored hashes and opens the disk
 in a read-only libguestfs appliance. Backups contain credentials and omit
 RAM and running processes.
 
-A disposable Framework trial used a networkless KVM domain with AppArmor
+A backup trial used a disposable, networkless KVM domain with AppArmor
 and DAC labels. QEMU had access to temporary staging and no access to the
 owner-only history directory. Cancelling a live job left the previous file
 intact. Libvirt returned a completed image to root with mode 0600. A second

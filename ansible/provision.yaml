@@ -1,5 +1,5 @@
 ---
-- name: Create the Framework VM and enroll its host key
+- name: Create the VM and enroll its SSH host key
   hosts: localhost
   connection: local
   vars_files: [vars/controller.yaml, vars/ssh.yaml]
@@ -33,7 +33,7 @@
     - ansible.builtin.import_role:
         name: agent
 
-- name: Close the initial installation on the Framework
+- name: Record installation completion on the host
   hosts: localhost
   connection: local
   gather_facts: false

@@ -1,5 +1,5 @@
 ---
-- name: Framework host maintain
+- name: Maintain the virtualization host
   hosts: localhost
   connection: local
   gather_facts: false

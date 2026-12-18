@@ -27,7 +27,7 @@
           - (marker.content | b64decode).splitlines() == [deployment.session_name]
         fail_msg: The guest installation marker does not match the requested session.
 
-    - name: Let the Framework record completion without reinstalling the guest
+    - name: Let the host record completion without reinstalling the guest
       ansible.builtin.set_fact:
         installation_complete: true
 

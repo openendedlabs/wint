@@ -1,5 +1,5 @@
 ---
-- name: Framework host teardown
+- name: Remove the VM and its dedicated host resources
   hosts: localhost
   connection: local
   gather_facts: false

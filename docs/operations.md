@@ -1,11 +1,12 @@
 # Operations
 
-## Prepare the Framework
+## Prepare the host
 
-Use one deployment on a KVM-capable Framework. Run Ansible as the owner with
-sudo available. The host role installs prerequisites and leaves system-wide
-upgrades to the owner. Use a clean, committed checkout. Provisioning exports
-the runtime from that commit and records its hash in the welcome note.
+Use one deployment per KVM-capable Ubuntu host. Run Ansible on that host
+as the owner with sudo available. The host role installs prerequisites and
+leaves system-wide upgrades to the owner. Use a clean, committed checkout.
+Provisioning exports the runtime from that commit and records its hash in
+the welcome note.
 
 In the repository root, copy [deployment.example.yaml](../deployment.example.yaml)
 to `deployment.local.yaml` and fill the required fields. Git ignores both
@@ -67,10 +68,10 @@ reboots if required. It starts LightDM, Brave and DSH. It stops before the
 welcome and watchdogs. Provisioning requires `activation.verified: false` so
 a previous acceptance cannot carry over to a fresh VM. Retry an interrupted
 initial install with the same playbook and inputs. It can start the VM.
-If the guest finished installation before the Framework recorded completion,
+If the guest finished installation before the host recorded completion,
 the retry checks the installed session name, skips guest installation and
-updates the Framework record. A different session name stops the retry.
-Once the Framework records completion, it refuses further provisioning.
+updates the host record. A different session name stops the retry.
+Once the host records completion, it refuses further provisioning.
 
 ## Access and acceptance
 
@@ -181,7 +182,7 @@ routes. To retry phone discovery, run
 
 ## Back up and inspect offline
 
-Persistent Framework timers maintain one verified copy each in `daily/`,
+Persistent systemd timers on the host keep one verified copy each in `daily/`,
 `weekly/` and `monthly/`. Jobs serialize and allow five minutes of jitter.
 Avoid startup, teardown or disk changes during a stopped backup. Treat all
 copies as sensitive. From the repository root, inspect a retained copy with

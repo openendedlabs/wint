@@ -7,7 +7,7 @@
 - name: Require execution on the virtualization host
   ansible.builtin.assert:
     that: kvm_device.stat.exists
-    fail_msg: Run this playbook on the Framework with /dev/kvm available; this environment cannot provision a VM.
+    fail_msg: Run this playbook on the virtualization host with /dev/kvm available.
 
 - name: Install host virtualization and backup prerequisites
   ansible.builtin.apt:

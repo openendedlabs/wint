@@ -1,4 +1,4 @@
-# Framework suspend and resume trials
+# VM suspend and resume trials
 
 Status is pending. No disposable guest was available during implementation.
 No cold-boot outcomes have been established. Use ordinary shutdown in service.
@@ -35,7 +35,7 @@ USB identity and addresses, and backup schedule. Keep RAM images private.
 | Gmail polling across connection expiry | IMAP reconnect, Gmail IDs, receipts and missing notifications | Pending |
 | Phone attached, unplugged and re-enumerated | Save errors, serial, changed address and ADB | Pending |
 | Overnight pause spanning a backup | Clock offsets, missed timer, retained disk consistency and catch-up | Pending |
-| Framework reboot while saved | State survival, network, guest clock and resume result | Pending |
+| Host reboot while the VM is saved | State survival, network, guest clock and resume result | Pending |
 | Host software or virtual hardware changes | Version and XML deltas, refusal or successful resume, cold boot needed | Pending |
 
 Coordinate the host reboot and software changes with the owner. Use these
