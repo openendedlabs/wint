@@ -5,11 +5,10 @@
 Use one deployment on a KVM-capable Framework. Run Ansible as the owner with
 sudo available. The host role installs prerequisites and leaves system-wide
 upgrades to the owner. Use a clean, committed checkout. Provisioning exports
-the runtime from that commit and links to it in the welcome. Ensure the
-commit is available at the configured public GitHub URL before activation.
+the runtime from that commit and records its hash in the welcome note.
 
 Copy [deployment.example.yaml](../deployment.example.yaml) to
-`../deployment.local.yaml` relative to the repository root. Set all null
+`../deployment.local.yaml` relative to the repository root. Fill the required
 fields and protect this file and `../.env` with mode 0600. Set
 `FIREWORKS_API_KEY`, `BRAVE_API_KEY`, `KAGI_API_KEY`, `GMAIL_APP_PASSWORD`
 and `BITWARDEN_MASTER_PASSWORD` in the dotenv file. Ansible parses it without
@@ -18,9 +17,11 @@ shell evaluation. Keep debug and diff logging off.
 - Set `agent.name` and `agent.nickname` for personal references. Set
   `deployment.owner_user` to the guest SSH administrator, `unix_user` to
   the separate desktop administrator and `session_name` to the designated
-  Standard session. Use the public HTTPS repository URL without a trailing
-  slash for `deployment.repository_url`.
-- For older private inputs, add the owner login, repository URL and model
+  Standard session.
+- Leave `deployment.repository_url` unset until the commit is public. To
+  include links in the welcome note, set the HTTPS GitHub repository URL
+  without a trailing slash before provisioning.
+- For older private inputs, add the owner login and model
   section. Copy the new dated image URL, digest, 12 vCPUs and 250 GiB capacity
   together from the example. Leave `activation.verified` false for installation.
 - Use dedicated paths outside sync storage. Set `host.ssh_private_key` to an
@@ -63,7 +64,8 @@ connecting. A new group membership may require logging out and back in.
 
 The guest installation upgrades Ubuntu, checks unattended security updates and
 reboots if required. It starts LightDM, Brave and DSH. It stops before the
-welcome and watchdogs regardless of the verification flag. Retry an interrupted
+welcome and watchdogs. Provisioning requires `activation.verified: false` so
+a previous acceptance cannot carry over to a fresh VM. Retry an interrupted
 initial install with the same playbook and inputs. It can start the VM.
 Completed installations are protected from routine guest reinstallation.
 
@@ -200,7 +202,9 @@ Check the displayed VM and disk path and type `DELETE` once to proceed.
 Ansible stops the project's timers and services, removes the VM, media,
 network, filter, phone rules, helpers and generated SSH files, then deletes
 the ownership record. No guest login is needed. The same command handles
-interrupted installations and can be retried after partial removal.
+interrupted installations and can be retried after partial removal. A VM
+that failed to launch can be reset directly. A forced stop or crash requires
+a restart followed by a clean shutdown.
 If ownership is uncertain or another VM uses a resource, resolve the conflict
 before retrying.
 

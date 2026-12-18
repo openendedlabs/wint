@@ -1,4 +1,4 @@
-# Supply a private copy outside this repository; null means required, not a default.
+# Supply a private copy outside this repository. Fill null fields unless marked optional.
 # One parameter set prevents prompt identity and service configuration from diverging.
 # signup_gender_preferences is an ordered prose phrase to preserve the approved wording.
 agent:
@@ -18,7 +18,7 @@ vault:
 deployment:
   owner_user: null  # Owner SSH and Ansible login
   unix_user: null   # Separate desktop and runtime account
-  repository_url: null  # https://github.com/OWNER/REPOSITORY
+  repository_url: null  # Optional until published. https://github.com/OWNER/REPOSITORY
   session_name: null
   timezone: null
 

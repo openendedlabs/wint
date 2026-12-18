@@ -4,7 +4,7 @@
     fail_msg: Use host maintenance for a completed deployment.
 
 - name: Reserve new libvirt identities before installing any files
-  when: not record.stat.exists
+  when: current.owned == {}
   block:
     - name: Generate the VM UUID
       ansible.builtin.command: cat /proc/sys/kernel/random/uuid
@@ -14,7 +14,7 @@
     - name: Allocate related network and filter UUIDs
       ansible.builtin.set_fact:
         owned:
-          identity: "{{ deployment_identity }}"
+          identity: "{{ current.identity }}"
           ids:
             domain: "{{ new_uuid.stdout }}"
             network: "{{ (new_uuid.stdout + '-network') | to_uuid }}"

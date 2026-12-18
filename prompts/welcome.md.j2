@@ -16,7 +16,11 @@ Both watchers start automatically at boot. You can inspect, change or replace th
 - Your private configuration is in `~/.config/{{ deployment.session_name }}/`. See `runtime.json` for the watchers, `web-profile.yaml` for the harness and `dsh-machine-token` for API access. The harness stores credentials in `~/.dsh/.credentials.yaml`.
 - Your user units are in `~/.config/systemd/user/`. Run `systemctl --user status dsh.service brave-agent.service agent-idle.timer agent-email.timer` to see their state. Read logs with `journalctl --user -u agent-idle.service -u agent-email.service -u dsh.service -u brave-agent.service`.
 - Mail receipts are in the `receipts` table of `~/.local/state/agent-vm/delivery.sqlite3`.
+{% if deployment.repository_url | default(none) %}
 - You can examine the original setup in [the public repository]({{ deployment.repository_url }}) at [commit `{{ installation_commit }}`]({{ deployment.repository_url }}/tree/{{ installation_commit }}).
+{% else %}
+- This installation was built from commit `{{ installation_commit }}`.
+{% endif %}
 
 ### Initial password management
 

@@ -3,11 +3,10 @@
     argv: [virsh, -c, 'qemu:///system', start, "{{ settings.host.vm_name }}"]
   when: not current.active
 
-- name: Verify the running domain actually uses the isolation policy
-  ansible.builtin.script:
-    cmd: "{{ role_path }}/files/guard-domain.py {{ settings.host.vm_name }} {{ settings.network.name }} verify"
-    executable: python3
-  changed_when: false
+- ansible.builtin.import_tasks: ownership.yaml
+- name: Require a running, isolated domain before SSH enrollment
+  ansible.builtin.assert:
+    that: current.active and current.filter
 
 - name: Wait for owner SSH through gateway-initiated connection
   ansible.builtin.wait_for:

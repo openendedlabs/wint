@@ -38,7 +38,6 @@ def disposable(settings, tmp_path):
     # No host services, devices or network activation. Keep real definition,
     # verification, media publication, confirmation checks and removal tasks.
     definitions = {
-        "Preserve the assigned filter, network and VM UUIDs",
         "Apply authoritative filter through libvirt lifecycle",
         "Define isolated NAT network",
         "Define VM with its filter and dedicated USB identity",
@@ -47,25 +46,26 @@ def disposable(settings, tmp_path):
     selected = [task for task in yaml.safe_load(configure.read_text()) if task.get("name") in definitions]
     assert len(selected) == len(definitions)
     helper = next(
-        t for t in yaml.safe_load(configure.read_text()) if t.get("name") == "Install shared backup script"
+        t
+        for t in yaml.safe_load(configure.read_text())
+        if t.get("name") == "Install the host programs with their deployment identity"
     )
-    helper["ansible.builtin.copy"]["dest"] = str(tmp_path / "backup-helper")
+    helper["loop"] = [{"src": "backup.py", "dest": str(tmp_path / "backup-helper")}]
     configure.write_text(yaml.safe_dump([*selected, helper]))
     teardown = tasks / "teardown.yaml"
     reset = []
     for task in yaml.safe_load(teardown.read_text()):
         if "ansible.builtin.pause" in task:
             task = {"ansible.builtin.set_fact": {"confirmation": {"user_input": "{{ answer }}"}}}
-        if "ansible.builtin.systemd_service" in task or "ansible.builtin.command" in task:
+        if (
+            "ansible.builtin.systemd_service" in task
+            or task.get("ansible.builtin.command") == "udevadm control --reload-rules"
+        ):
             continue
         if task.get("ansible.builtin.file", {}).get("path", "").startswith("/etc/"):
             continue
         reset.append(task)
     teardown.write_text(yaml.safe_dump(reset))
-    ownership = tasks / "ownership.yaml"
-    ownership.write_text(
-        ownership.read_text().replace("record.stat.uid == 0", f"record.stat.uid == {os.getuid()}")
-    )
     disk = tasks / "disk.yaml"
     build = yaml.safe_load(disk.read_text())
     for task in build:
@@ -111,7 +111,7 @@ def disposable(settings, tmp_path):
             )
         )
         result = subprocess.run(
-            [str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", str(play)],
+            ["ansible-playbook", "-i", "localhost,", str(play)],
             env={
                 **os.environ,
                 "ANSIBLE_HOME": str(tmp_path / "ansible-home"),

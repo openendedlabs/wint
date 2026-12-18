@@ -9,7 +9,7 @@ IDENTITY = {
     "agent": ("name", "nickname", "email", "phone_number", "signup_birthdate", "signup_gender_preferences"),
     "owner": ("name", "email", "managed_domain"),
     "vault": ("owner_managed_folder", "self_managed_folder"),
-    "deployment": ("unix_user", "owner_user", "session_name", "timezone", "repository_url"),
+    "deployment": ("unix_user", "owner_user", "session_name", "timezone"),
 }
 # Conservatively block complete special-purpose ranges, including globally
 # reachable anycast exceptions inside them. This is one destination policy.
@@ -49,7 +49,11 @@ def identity(config):
         or not all(re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", u) for u in users)
     ):
         raise ValueError("Use distinct non-root Linux accounts")
-    if not re.fullmatch(r"https://github[.]com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", deployment["repository_url"]):
+    repo = deployment.get("repository_url")
+    if repo is not None and (
+        not isinstance(repo, str)
+        or not re.fullmatch(r"https://github[.]com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo)
+    ):
         raise ValueError("Supply the public GitHub repository URL")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", config["deployment"]["session_name"]):
         raise ValueError("Invalid session identity")

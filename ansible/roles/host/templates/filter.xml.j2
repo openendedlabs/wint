@@ -7,8 +7,8 @@
      DNS/DHCP/owner SSH are narrow exceptions before protected-destination drops.
      The last rule also drops VLANs, IPv6 and unknown EtherTypes. -->
 <filter name='{{ settings.host.vm_name }}-internet' chain='root'>
-{% if libvirt_filter_uuid | default('') %}
-  <uuid>{{ libvirt_filter_uuid }}</uuid>
+{% if owned is defined %}
+  <uuid>{{ owned.ids.filter }}</uuid>
 {% endif %}
   <rule action='drop' direction='out' priority='-1000'>
     <mac match='no' srcmacaddr='$MAC'/>

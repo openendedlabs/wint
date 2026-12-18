@@ -5,11 +5,15 @@
   vars_files: [vars/controller.yaml, vars/ssh.yaml]
   tasks:
     - ansible.builtin.import_tasks: tasks/settings.yaml
+    - name: Require fresh acceptance for this installation
+      ansible.builtin.assert:
+        that: settings.activation.verified is false
+        fail_msg: Set activation.verified to false before provisioning a fresh installation.
     - name: Identify the exact source for the welcome note
       ansible.builtin.command: git -C {{ source_root | quote }} rev-parse HEAD
       register: revision
       changed_when: false
-    - name: Require a committed installation so the welcome link is accurate
+    - name: Require a clean checkout so the welcome note identifies the installed code
       ansible.builtin.command: git -C {{ source_root | quote }} status --porcelain
       register: checkout
       changed_when: false

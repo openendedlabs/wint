@@ -2,12 +2,19 @@
 
 - name: Finish if a previous reset removed every resource
   ansible.builtin.meta: end_host
-  when: not record.stat.exists
+  when: owned == {}
 
 - name: Require clean shutdown before asking for confirmation
   ansible.builtin.assert:
     that: not current.active
-    fail_msg: Shut down the VM cleanly first. Saved RAM must be resumed before shutdown.
+    fail_msg: Shut down the VM cleanly before reset.
+
+- ansible.builtin.set_fact:
+    reset_ids: "{{ owned.ids }}"
+
+- name: Finish read-only inspection in check mode
+  ansible.builtin.meta: end_host
+  when: ansible_check_mode
 
 - name: Confirm permanent deletion of the working disk
   ansible.builtin.pause:
@@ -15,22 +22,16 @@
       Reset {{ settings.host.vm_name }} and permanently delete {{ working_disk }}
       and all of the agent's current state on it? Type DELETE to confirm
   register: confirmation
-  when: not ansible_check_mode
 
 - name: Stop before any changes unless explicitly confirmed
   ansible.builtin.assert:
     that: confirmation.user_input | default('') == 'DELETE'
     fail_msg: Reset cancelled. No resources were changed.
-  when: not ansible_check_mode
 
-- name: Finish read-only inspection in check mode
-  ansible.builtin.meta: end_host
-  when: ansible_check_mode
-
-- ansible.builtin.import_tasks: inspect.yaml
+- ansible.builtin.import_tasks: ownership.yaml
 - ansible.builtin.assert:
-    that: not current.active
-    fail_msg: The VM started during confirmation.
+    that: not current.active and owned.ids == reset_ids
+    fail_msg: The VM started or the deployment changed during confirmation.
 
 - name: Disable and stop installed backup timers
   ansible.builtin.systemd_service:
@@ -63,7 +64,51 @@
     state: stopped
   when: "'/etc/systemd/system/agent-vm-phone-reattach.service' in current.files"
 
-- ansible.builtin.import_tasks: remove.yaml
+- name: Undefine the stopped VM
+  ansible.builtin.command:
+    argv: [virsh, -c, 'qemu:///system', undefine, "{{ owned.ids.domain }}"]
+  when: current.domain
+
+# Undefining a VM that started during reset leaves it running as a transient
+# domain. Check again before removing its network or any storage.
+- ansible.builtin.import_tasks: ownership.yaml
+- name: Require the VM to be gone and the same deployment to own the files
+  ansible.builtin.assert:
+    that: not current.domain and owned.ids == reset_ids
+
+- name: Stop the dedicated network
+  ansible.builtin.command:
+    argv: [virsh, -c, 'qemu:///system', net-destroy, "{{ owned.ids.network }}"]
+  when: current.network_active
+
+- name: Undefine the dedicated network
+  ansible.builtin.command:
+    argv: [virsh, -c, 'qemu:///system', net-undefine, "{{ owned.ids.network }}"]
+  when: current.network
+
+- name: Remove the dedicated NIC filter
+  ansible.builtin.command:
+    argv: [virsh, -c, 'qemu:///system', nwfilter-undefine, "{{ owned.ids.filter }}"]
+  when: current.filter
+
+- name: Remove verified installation and host files, including the working disk
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ current.files | intersect(host_files) }}"
+
+- name: Remove interrupted media staging
+  ansible.builtin.file:
+    path: "{{ current.workspace }}"
+    state: absent
+  when: current.workspace is not none
+
+- name: Remove generated owner configuration and keep both SSH keys
+  become: false
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ current.files | intersect(owner_files) }}"
 
 - name: Reload service definitions
   ansible.builtin.systemd_service:

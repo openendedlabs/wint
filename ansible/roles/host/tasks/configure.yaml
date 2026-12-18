@@ -23,12 +23,6 @@
   ansible.builtin.set_fact:
     phone_device: "{{ phone_identity.stdout | from_json }}"
 
-- name: Preserve the assigned filter, network and VM UUIDs
-  ansible.builtin.set_fact:
-    libvirt_filter_uuid: "{{ owned.ids.filter }}"
-    libvirt_network_uuid: "{{ owned.ids.network }}"
-    libvirt_domain_uuid: "{{ owned.ids.domain }}"
-
 - name: Apply authoritative filter through libvirt lifecycle
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', nwfilter-define, /dev/stdin]
@@ -65,62 +59,55 @@
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', autostart, --disable, "{{ settings.host.vm_name }}"]
 
-- name: Install event-driven dedicated phone reattachment
-  block:
-    - name: Create private phone helper and configuration directories
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        mode: '0700'
-      loop: [/usr/local/lib/agent-vm/phone, /etc/agent-vm]
+- name: Create private phone helper directory
+  ansible.builtin.file:
+    path: /usr/local/lib/agent-vm/phone
+    state: directory
+    mode: '0700'
 
-    - name: Install phone discovery and reattachment helpers
-      ansible.builtin.copy:
-        content: |
-          #!/usr/bin/python3
-          {{ lookup('ansible.builtin.file', source_root + '/host/' + item) | regex_replace('^#!.*', '# agent-vm ' ~ owned.ids.domain) }}
-        dest: "/usr/local/lib/agent-vm/phone/{{ item }}"
-        mode: '0700'
-      loop: [discover.py, reattach-phone.py]
-
-    - name: Record the sole authorized USB identity
-      ansible.builtin.copy:
-        content: "{{ {'vm_name': settings.host.vm_name, 'vm_uuid': owned.ids.domain, 'usb_serial': settings.phone.usb_serial} | combine({'vendor': phone_device.vendor, 'product': phone_device.product} if phone_device else {}) | to_nice_json }}"
-        dest: /etc/agent-vm/phone.json
-        mode: '0600'
-
-    - name: Install phone reattachment oneshot
-      ansible.builtin.template:
-        src: phone-reattach.service.j2
-        dest: /etc/systemd/system/agent-vm-phone-reattach.service
-        mode: '0644'
-
-    - name: Install exact-serial USB event rule
-      ansible.builtin.template:
-        src: phone.rules.j2
-        dest: /etc/udev/rules.d/90-agent-vm-phone.rules
-        mode: '0644'
-
-    - name: Reload service and udev definitions
-      ansible.builtin.systemd_service:
-        daemon_reload: true
-
-    - name: Reload USB event rules
-      ansible.builtin.command: udevadm control --reload-rules
-      changed_when: false
-
-    - name: Reconcile the current phone without starting a stopped VM
-      ansible.builtin.command: /usr/bin/python3 /usr/local/lib/agent-vm/phone/reattach-phone.py
-      register: phone_reconcile
-      changed_when: (phone_reconcile.stdout | from_json).changed
-
-- name: Install shared backup script
+- name: Install the host programs with their deployment identity
   ansible.builtin.copy:
     content: |
       #!/usr/bin/python3
-      {{ lookup('ansible.builtin.file', source_root + '/host/backup.py') | regex_replace('^#!.*', '# agent-vm ' ~ owned.ids.domain) }}
-    dest: /usr/local/sbin/agent-vm-backup
+      {{ lookup('ansible.builtin.file', source_root + '/host/' + item.src)
+         | regex_replace('^#!.*', '# agent-vm ' ~ owned.ids.domain) }}
+    dest: "{{ item.dest }}"
     mode: '0700'
+  loop:
+    - {src: discover.py, dest: /usr/local/lib/agent-vm/phone/discover.py}
+    - {src: reattach-phone.py, dest: /usr/local/lib/agent-vm/phone/reattach-phone.py}
+    - {src: backup.py, dest: /usr/local/sbin/agent-vm-backup}
+
+- name: Record the sole authorized USB identity
+  ansible.builtin.copy:
+    content: "{{ {'vm_name': settings.host.vm_name, 'vm_uuid': owned.ids.domain, 'usb_serial': settings.phone.usb_serial} | combine({'vendor': phone_device.vendor, 'product': phone_device.product} if phone_device else {}) | to_nice_json }}"
+    dest: /etc/agent-vm/phone.json
+    mode: '0600'
+
+- name: Install phone reattachment oneshot
+  ansible.builtin.template:
+    src: phone-reattach.service.j2
+    dest: /etc/systemd/system/agent-vm-phone-reattach.service
+    mode: '0644'
+
+- name: Install exact-serial USB event rule
+  ansible.builtin.template:
+    src: phone.rules.j2
+    dest: /etc/udev/rules.d/90-agent-vm-phone.rules
+    mode: '0644'
+
+- name: Reload service and udev definitions
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Reload USB event rules
+  ansible.builtin.command: udevadm control --reload-rules
+  changed_when: false
+
+- name: Reconcile the current phone without starting a stopped VM
+  ansible.builtin.command: /usr/bin/python3 /usr/local/lib/agent-vm/phone/reattach-phone.py
+  register: phone_reconcile
+  changed_when: (phone_reconcile.stdout | from_json).changed
 
 - name: Create private backup destination
   ansible.builtin.file:

@@ -4,12 +4,15 @@
   register: capacity
   changed_when: false
 
-- name: Require shutdown before hardware, disk or network topology changes
+- name: Allow only offline disk growth
+  vars:
+    current_size: "{{ (capacity.stdout | from_json)['virtual-size'] }}"
+    requested_size: "{{ settings.host.disk_gib * 1073741824 }}"
   ansible.builtin.assert:
     that:
-      - (capacity.stdout | from_json)['virtual-size'] <= settings.host.disk_gib * 1073741824
-      - not current.active or (not current.hardware_changed and not current.network_changed and (capacity.stdout | from_json)['virtual-size'] == settings.host.disk_gib * 1073741824)
-    fail_msg: Shut down cleanly before changing hardware, capacity or topology. Shrinking is unsupported.
+      - current_size <= requested_size
+      - not current.active or current_size == requested_size
+    fail_msg: Shut down cleanly before growing the disk. Shrinking is unsupported.
 
 - name: Grow sparse storage offline
   ansible.builtin.command:

@@ -1,7 +1,7 @@
 <domain type='kvm'>
   <name>{{ settings.host.vm_name | e }}</name>
-{% if libvirt_domain_uuid | default('') %}
-  <uuid>{{ libvirt_domain_uuid }}</uuid>
+{% if owned is defined %}
+  <uuid>{{ owned.ids.domain }}</uuid>
 {% endif %}
   <memory unit='MiB'>{{ settings.host.memory_mib }}</memory>
   <vcpu>{{ settings.host.vcpus }}</vcpu>

@@ -1,7 +1,6 @@
 qemu_user: libvirt-qemu
 ownership_file: /etc/agent-vm/ownership.json
 working_disk: "{{ settings.host.disk_dir }}/disk.qcow2"
-deployment_identity: "{{ [settings.host.vm_name, settings.network.name, settings.host.disk_dir, settings.host.ssh_private_key] }}"
 backup_periods: [daily, weekly, monthly]
 owner_files:
   - "{{ settings.host.ssh_private_key }}.config"

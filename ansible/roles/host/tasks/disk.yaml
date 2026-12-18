@@ -58,7 +58,7 @@
         path: "{{ install_dir }}"
         state: absent
 
-- ansible.builtin.import_tasks: inspect.yaml
+- ansible.builtin.import_tasks: ownership.yaml
 - ansible.builtin.import_tasks: capacity.yaml
 
 - name: Grant QEMU access to the disk and read-only NoCloud seed

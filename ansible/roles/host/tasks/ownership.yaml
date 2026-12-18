@@ -1,28 +1,15 @@
-- name: Locate the private ownership record
-  ansible.builtin.stat:
-    path: "{{ ownership_file }}"
-    get_checksum: false
-  register: record
+- name: Inspect the deployment and check for ownership conflicts
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "{{ lookup('file', role_path + '/files/inspect_host.py') }}"]
+    expand_argument_vars: false
+    stdin: >-
+      {{ {'host': settings.host, 'net': settings.network, 'record': ownership_file,
+          'paths': host_files + owner_files} | to_json }}
+  register: inspected
+  check_mode: false
+  changed_when: false
 
-- name: Require a regular root-owned deployment record
-  ansible.builtin.assert:
-    that: record.stat.isreg and record.stat.uid == 0 and record.stat.mode == '0600'
-  when: record.stat.exists
-
-- name: Read recorded identities
-  ansible.builtin.slurp:
-    src: "{{ ownership_file }}"
-  register: saved
-  when: record.stat.exists
-
-- name: Load only existing ownership data
+- name: Use the verified record and current libvirt state
   ansible.builtin.set_fact:
-    owned: "{{ (saved.content | b64decode | from_json) if record.stat.exists else {} }}"
-
-- name: Match the configured VM, network and private paths
-  ansible.builtin.assert:
-    that: owned.identity == deployment_identity
-    fail_msg: Deployment identities differ from the host record.
-  when: record.stat.exists
-
-- ansible.builtin.import_tasks: inspect.yaml
+    current: "{{ inspected.stdout | from_json }}"
+    owned: "{{ (inspected.stdout | from_json).owned }}"

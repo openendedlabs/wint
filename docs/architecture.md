@@ -9,8 +9,9 @@ autostart stays disabled. The private ownership record holds the resource names,
 paths, libvirt UUIDs and an installation flag. Before publication the installer
 marks the working disk and seed with a deployment-specific extended attribute.
 Their filesystem must support user extended attributes. Reset checks those
-markers and other VMs' storage and network references. Maintenance compares
-actual libvirt definitions and disk capacity with the requested settings.
+markers and other VMs' storage and network references. The same read-only
+inspection checks the running VM and its next-boot definition before SSH
+enrollment and maintenance. Ansible checks disk capacity with `qemu-img`.
 Only offline maintenance can change hardware or network topology.
 
 An isolated NAT network admits gateway ARP, DHCP and DNS, owner-initiated SSH,

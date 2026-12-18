@@ -54,6 +54,16 @@ def test_distinct_display_login_and_session(settings):
     assert context["guest_source"] == "/home/river/agent-vm/runtime"
 
 
+@pytest.mark.parametrize("missing", [False, True])
+def test_unpublished_deployment_uses_commit_only(settings, missing):
+    settings["deployment"]["repository_url"] = None
+    if missing:
+        del settings["deployment"]["repository_url"]
+    validate(settings)
+    welcome = render("welcome", settings)
+    assert "1" * 40 in welcome and "public repository" not in welcome and "/tree/" not in welcome
+
+
 def test_approved_system_and_welcome(settings):
     welcome = render("welcome", settings)
     for required in (
@@ -70,7 +80,6 @@ def test_approved_system_and_welcome(settings):
     original = ROOT.parent / "spec/prompt.md"
     if private.exists() and original.exists():
         current = yaml.safe_load(private.read_text())
-        current["deployment"]["repository_url"] = settings["deployment"]["repository_url"]
         assert render("system", current) == original.read_text(), "Approved system prompt changed"
 
 
@@ -132,6 +141,7 @@ def test_deployment_defaults_and_boundaries(settings):
     for section, key, invalid in [
         ("deployment", "owner_user", "river"),
         ("deployment", "repository_url", "https://invalid.example/path"),
+        ("deployment", "repository_url", False),
         ("host", "cloud_image_url", settings["host"]["cloud_image_url"].replace("-20261129", "")),
         ("model", "provider", "other"),
         ("model", "id", None),
