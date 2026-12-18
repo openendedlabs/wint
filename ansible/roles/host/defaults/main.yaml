@@ -6,6 +6,7 @@ owner_files:
   - "{{ settings.host.ssh_private_key }}.config"
   - "{{ settings.host.ssh_private_key }}.known_hosts"
 host_files:
+  - /etc/libvirt/hooks/qemu.d/90-agent-vm-phone
   - /etc/udev/rules.d/90-agent-vm-phone.rules
   - /etc/systemd/system/agent-vm-phone-reattach.service
   - /etc/systemd/system/agent-vm-backup@.service

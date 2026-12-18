@@ -96,7 +96,7 @@ def inventory(settings, monkeypatch, tmp_path):
         return (
             Environment(undefined=StrictUndefined)
             .from_string((ROLE / "templates" / f"{name}.xml.j2").read_text())
-            .render(settings=settings, phone_device={})
+            .render(settings=settings)
         )
 
     vm, net = Mock(), Mock()
@@ -163,6 +163,21 @@ def test_live_and_next_boot_nic_must_match(inventory, changed):
     domain.XMLDesc.side_effect = lambda flag: xml.replace("-internet", "-other") if flag == changed else xml
     with pytest.raises(RuntimeError, match="dedicated NIC"):
         inspect()
+
+
+def test_only_live_phone_assignments_are_allowed(inventory):
+    domain, inspect = inventory
+    domain.isActive.return_value = True
+    clean = domain.XMLDesc.return_value
+    phone = "<hostdev type='usb'><alias name='ua-agent-vm-phone'/></hostdev>"
+    connected = clean.replace("</devices>", phone + "</devices>")
+    domain.XMLDesc.side_effect = lambda flag: clean if flag else connected
+    assert inspect()["active"]
+    domain.XMLDesc.side_effect = lambda flag: connected
+    with pytest.raises(RuntimeError, match="maintain-host"):
+        inspect()
+    domain.isActive.return_value = False
+    assert not inspect()["active"]
 
 
 def test_enrollment_rejects_live_host_sharing(inventory):

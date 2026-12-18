@@ -88,6 +88,11 @@ Before activation, check the following.
    Inspect live filter rules and check LAN, VPN, router and phone isolation
    independently. Authorize the guest's ADB fingerprint on the phone and
    confirm `adb devices` works as the agent after a USB address change.
+   Test a cold start with the phone already plugged in and another without it.
+   On the second start, check that no USB host device is assigned until you
+   reconnect the authorized phone. The output of
+   `virsh -c qemu:///system dumpxml VM_NAME --inactive` must never include a
+   phone assignment.
 2. Confirm `systemctl is-enabled apt-daily-upgrade.timer` and
    `sudo unattended-upgrade --dry-run` succeed. Check the installed kernel
    and absence of `/var/run/reboot-required`. Confirm both watchdog timers are
@@ -157,6 +162,12 @@ policy, phone handling, backup schedules or host programs.
 ```sh
 ../.venv/bin/ansible-playbook -i localhost, maintain-host.yaml --ask-become-pass
 ```
+
+When upgrading a deployment with a saved USB assignment, shut down the VM
+and run this playbook before the next start. This removes the old assignment
+even if the phone is absent. Installing or changing the startup hook in
+`/etc/libvirt/hooks/qemu.d/` restarts the host's `libvirtd` service so it
+discovers the hook.
 
 This playbook never starts or stops the domain or connects to the guest.
 It refuses changes with a managed save and flags hardware or topology changes

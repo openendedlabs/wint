@@ -1,11 +1,15 @@
-"""Reconnect changes only the dedicated USB assignment, and never boots a VM."""
+"""Exercise the actual USB serial checks with synthetic sysfs and live-only libvirt."""
 
 import importlib.util
+import io
+import subprocess
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 import xml.etree.ElementTree as ET
 
 import pytest
+from jinja2 import Environment, StrictUndefined
 
 from conftest import ROOT
 
@@ -25,120 +29,171 @@ finally:
     else:
         sys.modules["discover"] = previous
 
-NATIVE = SimpleNamespace(VIR_DOMAIN_XML_INACTIVE=2, VIR_DOMAIN_AFFECT_LIVE=1)
-CONFIG = dict(vm_name="synthetic", usb_serial="SYNTHETIC123", vendor="18d1", product="4ee7")
-PHONE = dict(serial="SYNTHETIC123", vendor="18d1", product="4ee7", bus=3, device=7)
-XML = """<domain><name>synthetic</name><uuid>11111111-1111-1111-1111-111111111111</uuid>
-<memory>4096</memory><devices>
-<interface type='network'><source network='isolated'/><filterref filter='synthetic-internet'/></interface>
-<hostdev mode='subsystem' type='usb' managed='yes'><source startupPolicy='optional'>
-<vendor id='0x18d1'/><product id='0x4ee7'/><address bus='3' device='3'/></source>
-<alias name='hostdev0'/><address type='usb' bus='0' port='1'/></hostdev>
-</devices></domain>"""
+CONFIG = dict(vm_uuid="11111111-1111-1111-1111-111111111111", usb_serial="SYNTHETIC123")
+NATIVE = SimpleNamespace(VIR_DOMAIN_AFFECT_LIVE=1, libvirtError=LookupError, VIR_ERR_NO_DOMAIN=42)
+
+
+@pytest.fixture
+def usb(tmp_path, monkeypatch):
+    monkeypatch.setattr(discovery, "Path", lambda path: tmp_path)
+
+    def connect(serial=CONFIG["usb_serial"], port="1-1", address=7):
+        device = tmp_path / port
+        device.mkdir(exist_ok=True)
+        for key, value in dict(
+            serial=serial, idVendor="18d1", idProduct="4ee7", busnum=3, devnum=address
+        ).items():
+            (device / key).write_text(str(value))
+        return device
+
+    return connect
 
 
 class Domain:
-    def __init__(self, active=True):
-        self.active = active
-        self.config = XML
-        self.live = XML
+    active = True
+    saved = False
+
+    def __init__(self):
+        self.devices = ET.fromstring("<devices/>")
         self.calls = []
 
     def XMLDesc(self, flags):
-        return self.config if flags == NATIVE.VIR_DOMAIN_XML_INACTIVE else self.live
+        assert flags == 0
+        return "<domain>" + ET.tostring(self.devices, encoding="unicode") + "</domain>"
 
     def isActive(self):
         return self.active
 
+    def hasManagedSaveImage(self, flags):
+        return self.saved
+
     def detachDeviceFlags(self, xml, flags):
         assert flags == NATIVE.VIR_DOMAIN_AFFECT_LIVE
         self.calls.append("detach")
-        root = ET.fromstring(self.live)
-        root.find("devices").remove(root.find("./devices/hostdev"))
-        self.live = ET.tostring(root, encoding="unicode")
+        self.devices.remove(self.devices.find("hostdev"))
 
     def attachDeviceFlags(self, xml, flags):
         assert flags == NATIVE.VIR_DOMAIN_AFFECT_LIVE
         self.calls.append("attach")
-        root = ET.fromstring(self.live)
-        root.find("devices").append(ET.fromstring(xml))
-        self.live = ET.tostring(root, encoding="unicode")
+        self.devices.append(ET.fromstring(xml))
+
+    def run(self):
+        conn = SimpleNamespace(lookupByUUIDString=Mock(return_value=self))
+        changed = module.reconcile(conn, CONFIG, NATIVE)
+        conn.lookupByUUIDString.assert_called_once_with(CONFIG["vm_uuid"])
+        return changed
 
 
-class Connection:
-    def __init__(self, domain):
-        self.domain = domain
-        self.definitions = []
-
-    def lookupByName(self, name):
-        assert name == CONFIG["vm_name"]
-        return self.domain
-
-    def defineXML(self, xml):
-        self.definitions.append(xml)
-        self.domain.config = xml
+def test_start_reconnect_and_repeat(usb):
+    vm = Domain()
+    usb()
+    assert vm.run()
+    assert vm.devices.find("hostdev/alias").get("name") == module.ALIAS
+    assert not vm.run()
+    usb(address=10)
+    assert vm.run()
+    assert vm.devices.find("hostdev/source/address").attrib == {"bus": "3", "device": "10"}
+    assert vm.calls == ["attach", "detach", "attach"]
 
 
-def test_stale_live_address_updates_only_phone_and_is_repeatable():
-    domain = Domain()
-    conn = Connection(domain)
-    assert module.reconcile(conn, CONFIG, PHONE, NATIVE) == {"changed": True, "live": True}
-    assert domain.calls == ["detach", "attach"]
-    updated = ET.fromstring(domain.config)
-    before = ET.fromstring(XML)
-    for path in ["uuid", "memory", "./devices/interface"]:
-        assert ET.tostring(updated.find(path)) == ET.tostring(before.find(path))
-    assert module.signature(updated.find("./devices/hostdev")) == (0x18D1, 0x4EE7, 3, 7)
-    assert updated.find("./devices/hostdev/alias").get("name") == module.ALIAS
-    assert module.reconcile(conn, CONFIG, PHONE, NATIVE) == {"changed": False, "live": True}
-    assert len(conn.definitions) == 1 and domain.calls == ["detach", "attach"]
+def test_same_model_at_previous_address_gets_no_access(usb):
+    vm = Domain()
+    usb(serial="OTHER")
+    assert not vm.run()
+    usb()
+    assert vm.run()
+    usb(serial="OTHER")
+    assert vm.run()
+    assert vm.calls == ["attach", "detach"]
+    assert vm.devices.find("hostdev") is None
 
 
-def test_stopped_domain_updates_next_boot_without_starting_it():
-    domain = Domain(active=False)
-    conn = Connection(domain)
-    assert module.reconcile(conn, CONFIG, PHONE, NATIVE) == {"changed": True, "live": False}
-    assert not domain.active and not domain.calls
-    assert len(conn.definitions) == 1
+def test_phone_missing_or_vm_stopped_or_saved(usb):
+    vm = Domain()
+    assert not vm.run()
+    usb()
+    vm.active = False
+    assert not vm.run()
+    vm.active = vm.saved = True
+    assert not vm.run()
+    assert not vm.calls
+
+
+def test_missing_uuid_has_no_name_fallback():
+    error = LookupError()
+    error.get_error_code = lambda: NATIVE.VIR_ERR_NO_DOMAIN
+    conn = SimpleNamespace(lookupByUUIDString=Mock(side_effect=error))
+    assert not module.reconcile(conn, CONFIG, NATIVE)
 
 
 @pytest.mark.parametrize("other", ["<hostdev type='usb'/>", "<hostdev type='pci'/>"])
-def test_other_assignments_are_refused_before_any_mutation(other):
-    domain = Domain()
-    domain.config = XML.replace("</devices>", other + "</devices>")
-    conn = Connection(domain)
+def test_foreign_assignment_is_untouched(usb, other):
+    vm = Domain()
+    usb()
+    vm.devices.append(ET.fromstring(other))
     with pytest.raises(RuntimeError, match="other assigned devices"):
-        module.reconcile(conn, CONFIG, PHONE, NATIVE)
-    assert not conn.definitions and not domain.calls
+        vm.run()
+    assert not vm.calls
 
 
-def test_wrong_serial_is_never_assigned():
-    conn = Connection(Domain())
-    with pytest.raises(RuntimeError, match="serial"):
-        module.reconcile(conn, CONFIG, {**PHONE, "serial": "UNRELATED"}, NATIVE)
-    assert not conn.definitions and not conn.domain.calls
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_duplicate_serial_or_tethering_revokes_assignment(usb, duplicate):
+    vm = Domain()
+    device = usb()
+    vm.run()
+    if duplicate:
+        usb(port="1-2", address=9)
+    else:
+        interface = device.with_name("1-1:1.0")
+        interface.mkdir()
+        (interface / "bInterfaceClass").write_text("e0")
+    with pytest.raises(RuntimeError, match="exactly one|tethering"):
+        vm.run()
+    assert vm.calls == ["attach", "detach"]
 
 
-def test_stop_during_detach_never_restarts_or_attaches():
-    domain = Domain()
-    detach = domain.detachDeviceFlags
+@pytest.mark.parametrize("stop", [False, True])
+def test_stop_or_swap_during_detach_never_attaches_stale_address(usb, stop):
+    vm = Domain()
+    usb()
+    vm.run()
+    usb(address=10)
+    detach = vm.detachDeviceFlags
 
-    def stopping(xml, flags):
-        detach(xml, flags)
-        domain.active = False
+    def interrupt(*args):
+        detach(*args)
+        if stop:
+            vm.active = False
+        else:
+            usb(serial="OTHER", address=10)
 
-    domain.detachDeviceFlags = stopping
-    conn = Connection(domain)
-    assert module.reconcile(conn, CONFIG, PHONE, NATIVE) == {"changed": True, "live": False}
-    assert domain.calls == ["detach"]
+    vm.detachDeviceFlags = interrupt
+    assert vm.run()
+    assert vm.calls == ["attach", "detach"]
 
 
-def test_phone_rejects_reused_domain_name():
-    from unittest.mock import Mock
+def test_hook_queues_only_target_start(monkeypatch, capsys):
+    template = ROOT / "ansible/roles/host/templates/phone-start.j2"
+    source = (
+        Environment(undefined=StrictUndefined)
+        .from_string(template.read_text())
+        .render(owned={"ids": {"domain": CONFIG["vm_uuid"]}})
+    )
+    run = Mock()
+    monkeypatch.setattr(subprocess, "run", run)
 
-    conn = Mock()
-    domain = conn.lookupByName.return_value
-    domain.UUIDString.return_value = "other"
-    with pytest.raises(RuntimeError, match="identity"):
-        module.reconcile(conn, dict(CONFIG, vm_uuid="reserved"), PHONE, NATIVE)
-    domain.attachDeviceFlags.assert_not_called()
+    def hook(action, uuid):
+        monkeypatch.setattr(sys, "argv", ["hook", "name", action, "begin", "-"])
+        xml = f"<domain><uuid>{uuid}</uuid></domain>".encode()
+        monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(xml)))
+        exec(compile(source, str(template), "exec"), {})
+
+    hook("start", CONFIG["vm_uuid"])
+    hook("stopped", CONFIG["vm_uuid"])
+    hook("started", "another-vm")
+    run.assert_not_called()
+    hook("started", CONFIG["vm_uuid"])
+    run.assert_called_once_with(
+        ["/usr/bin/systemctl", "--no-block", "start", "agent-vm-phone-reattach.service"]
+    )
+    assert not capsys.readouterr().out

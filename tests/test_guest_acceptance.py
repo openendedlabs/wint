@@ -12,6 +12,7 @@ from pathlib import Path
 import shlex
 import socket
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 import pytest
 import yaml
@@ -101,7 +102,20 @@ def test_only_allowed_devices_and_filter_are_attached(live_settings):
     assert len(root.findall("./devices/interface")) == 1
     assert root.find("./devices/interface/filterref").get("filter") == name + "-internet"
     assert not root.findall("./devices/filesystem") and not root.findall("./devices/redirdev")
-    assert len(root.findall("./devices/hostdev")) == 1
+    inactive = ET.fromstring(
+        subprocess.check_output(["virsh", "-c", "qemu:///system", "dumpxml", name, "--inactive"], text=True)
+    )
+    assert not inactive.findall("./devices/hostdev")
+    [phone_node] = root.findall("./devices/hostdev")
+    assert phone_node.get("type") == "usb"
+    assert phone_node.find("alias").get("name") == "ua-agent-vm-phone"
+    address = phone_node.find("source/address")
+    devices = json.loads(subprocess.check_output([sys.executable, str(ROOT / "host/discover.py")]))
+    assert [
+        d["serial"]
+        for d in devices
+        if (d["bus"], d["device"]) == (int(address.get("bus")), int(address.get("device")))
+    ] == [live_settings["phone"]["usb_serial"]]
     info = subprocess.check_output(
         ["virsh", "-c", "qemu:///system", "dominfo", name], text=True, env={**os.environ, "LC_ALL": "C"}
     )

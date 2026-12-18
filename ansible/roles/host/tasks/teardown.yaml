@@ -48,11 +48,14 @@
   loop: "{{ backup_periods }}"
   when: "'/etc/systemd/system/agent-vm-backup@.service' in current.files"
 
-- name: Remove the phone event trigger
+- name: Remove both phone triggers before stopping the service
   ansible.builtin.file:
-    path: /etc/udev/rules.d/90-agent-vm-phone.rules
+    path: "{{ item }}"
     state: absent
-  when: "'/etc/udev/rules.d/90-agent-vm-phone.rules' in current.files"
+  loop:
+    - /etc/libvirt/hooks/qemu.d/90-agent-vm-phone
+    - /etc/udev/rules.d/90-agent-vm-phone.rules
+  when: item in current.files
 
 - name: Reload USB event rules even when retrying a partial removal
   ansible.builtin.command: udevadm control --reload-rules

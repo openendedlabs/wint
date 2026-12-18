@@ -1,10 +1,11 @@
 # agent-vm {{ owned.ids.domain }}
 [Unit]
-Description=Reattach the recorded agent VM phone after USB reconnection
+Description=Check the dedicated phone after VM start or USB changes
 Wants=libvirtd.service
 After=libvirtd.service
 StartLimitIntervalSec=30
-StartLimitBurst=3
+# Allow startup and several USB disconnect/reconnect pairs in quick succession.
+StartLimitBurst=10
 
 [Service]
 Type=oneshot

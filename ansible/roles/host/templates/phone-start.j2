@@ -1,0 +1,11 @@
+#!/usr/bin/python3
+# agent-vm {{ owned.ids.domain }}
+"""Libvirt waits for hooks. Queue the service without calling back into libvirt."""
+
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+if sys.argv[2:4] == ["started", "begin"]:
+    if ET.parse(sys.stdin.buffer).findtext("uuid") == "{{ owned.ids.domain }}":
+        subprocess.run(["/usr/bin/systemctl", "--no-block", "start", "agent-vm-phone-reattach.service"])

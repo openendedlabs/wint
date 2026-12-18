@@ -12,16 +12,11 @@
   ansible.builtin.set_fact:
     protected_cidrs: "{{ settings | protected_networks(host_addresses.stdout | from_json, host_routes.stdout | from_json) }}"
 
-- name: Resolve only the recorded dedicated phone
+- name: Check the dedicated phone before provisioning
   ansible.builtin.script:
     cmd: "{{ source_root | quote }}/host/discover.py {{ settings.phone.usb_serial }} {{ '--optional' if allow_absent_phone | default(false) else '' }}"
     executable: python3
-  register: phone_identity
   changed_when: false
-
-- name: Record current USB bus address
-  ansible.builtin.set_fact:
-    phone_device: "{{ phone_identity.stdout | from_json }}"
 
 - name: Apply authoritative filter through libvirt lifecycle
   ansible.builtin.command:
@@ -49,7 +44,7 @@
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', net-autostart, "{{ settings.network.name }}"]
 
-- name: Define VM with its filter and dedicated USB identity
+- name: Define VM without persistent USB passthrough
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', define, /dev/stdin]
     stdin: "{{ lookup('ansible.builtin.template', 'domain.xml.j2') }}"
@@ -80,7 +75,7 @@
 
 - name: Record the sole authorized USB identity
   ansible.builtin.copy:
-    content: "{{ {'vm_name': settings.host.vm_name, 'vm_uuid': owned.ids.domain, 'usb_serial': settings.phone.usb_serial} | combine({'vendor': phone_device.vendor, 'product': phone_device.product} if phone_device else {}) | to_nice_json }}"
+    content: "{{ {'vm_uuid': owned.ids.domain, 'usb_serial': settings.phone.usb_serial} | to_nice_json }}"
     dest: /etc/agent-vm/phone.json
     mode: '0600'
 
@@ -96,7 +91,7 @@
     dest: /etc/udev/rules.d/90-agent-vm-phone.rules
     mode: '0644'
 
-- name: Reload service and udev definitions
+- name: Reload service definitions
   ansible.builtin.systemd_service:
     daemon_reload: true
 
@@ -104,10 +99,29 @@
   ansible.builtin.command: udevadm control --reload-rules
   changed_when: false
 
-- name: Reconcile the current phone without starting a stopped VM
-  ansible.builtin.command: /usr/bin/python3 /usr/local/lib/agent-vm/phone/reattach-phone.py
-  register: phone_reconcile
-  changed_when: (phone_reconcile.stdout | from_json).changed
+- name: Ensure the libvirt QEMU hook directory exists
+  ansible.builtin.file:
+    path: /etc/libvirt/hooks/qemu.d
+    state: directory
+
+- name: Queue phone verification when the assigned VM starts
+  ansible.builtin.template:
+    src: phone-start.j2
+    dest: /etc/libvirt/hooks/qemu.d/90-agent-vm-phone
+    mode: '0755'
+  register: phone_hook
+
+- name: Let libvirt discover the newly installed hook before the first boot
+  ansible.builtin.systemd_service:
+    name: libvirtd
+    state: restarted
+  when: phone_hook.changed
+
+- name: Recheck the phone on an already running VM
+  ansible.builtin.systemd_service:
+    name: agent-vm-phone-reattach.service
+    state: started
+  when: current.active
 
 - name: Create private backup destination
   ansible.builtin.file:

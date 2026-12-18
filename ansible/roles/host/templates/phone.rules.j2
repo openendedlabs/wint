@@ -1,4 +1,6 @@
 # agent-vm {{ owned.ids.domain }}
 # Trigger only for the recorded device; the service rechecks its exact serial
 # and rejects USB network interfaces before any passthrough assignment.
-ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{serial}=={{ settings.phone.usb_serial | to_json }}, TAG+="systemd", ENV{SYSTEMD_WANTS}+="agent-vm-phone-reattach.service"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{serial}=={{ settings.phone.usb_serial | to_json }}, ENV{AGENT_VM_PHONE}="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="agent-vm-phone-reattach.service"
+# The serial sysfs attribute is gone on removal. Use the tag saved on add.
+ACTION=="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{AGENT_VM_PHONE}=="1", RUN+="/usr/bin/systemctl --no-block start agent-vm-phone-reattach.service"

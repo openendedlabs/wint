@@ -40,7 +40,7 @@ def disposable(settings, tmp_path):
     definitions = {
         "Apply authoritative filter through libvirt lifecycle",
         "Define isolated NAT network",
-        "Define VM with its filter and dedicated USB identity",
+        "Define VM without persistent USB passthrough",
     }
     configure = tasks / "configure.yaml"
     selected = [task for task in yaml.safe_load(configure.read_text()) if task.get("name") in definitions]
@@ -98,7 +98,6 @@ def disposable(settings, tmp_path):
                             "ownership_file": str(record),
                             "host_files": [str(disk_dir / path) for path in ("disk.qcow2", "seed.iso")]
                             + [str(tmp_path / "backup-helper")],
-                            "phone_device": {},
                             "protected_cidrs": protected,
                             "answer": answer,
                         },

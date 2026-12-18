@@ -122,7 +122,9 @@ def check_running_domain(root, host, net):
     if any(node.tag in {"filesystem", "redirdev"} for node in devices):
         raise RuntimeError("Host sharing/USB redirection is not permitted")
     hosts = root.findall("./devices/hostdev")
-    if len(hosts) > 1 or any(node.get("type") != "usb" for node in hosts):
+    if len(hosts) > 1 or any(
+        node.get("type") != "usb" or node.find("alias[@name='ua-agent-vm-phone']") is None for node in hosts
+    ):
         raise RuntimeError("Only the dedicated USB phone may be assigned")
     for graphics in root.findall("./devices/graphics"):
         if graphics.get("type") != "spice" or any(
@@ -205,6 +207,10 @@ def inspect(conn, host, net, record, paths):
             if len(disks) != 1 or disks[0].get("file") != str(disk):
                 raise RuntimeError("Domain storage differs from the deployment")
             if active:
+                if flag == libvirt.VIR_DOMAIN_XML_INACTIVE and root.find("./devices/hostdev") is not None:
+                    raise RuntimeError(
+                        "Shut down and run maintain-host.yaml to remove persistent USB passthrough"
+                    )
                 check_running_domain(root, host, net)
     return dict(
         identity=identity,

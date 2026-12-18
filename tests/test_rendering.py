@@ -98,11 +98,7 @@ def test_display_uses_libvirt_runtime_socket(settings):
     # QEMU can traverse the protected disk directory, but cannot create its
     # display socket there. Omitting the path delegates that lifecycle to libvirt.
     template = (ROOT / "ansible/roles/host/templates/domain.xml.j2").read_text()
-    xml = (
-        Environment(undefined=StrictUndefined)
-        .from_string(template)
-        .render(settings=settings, phone_device=dict(vendor="18d1", product="4ee7", bus=3, device=3))
-    )
+    xml = Environment(undefined=StrictUndefined).from_string(template).render(settings=settings)
     root = ET.fromstring(xml)
     graphics = root.find("./devices/graphics")
     assert graphics.get("type") == "spice"
@@ -152,11 +148,7 @@ def test_deployment_defaults_and_boundaries(settings):
             validate(broken)
 
 
-def test_absent_phone_leaves_no_stale_usb_assignment(settings):
+def test_phone_is_never_persisted_at_boot(settings):
     template = (ROOT / "ansible/roles/host/templates/domain.xml.j2").read_text()
-    xml = (
-        Environment(undefined=StrictUndefined)
-        .from_string(template)
-        .render(settings=settings, phone_device={})
-    )
+    xml = Environment(undefined=StrictUndefined).from_string(template).render(settings=settings)
     assert ET.fromstring(xml).find("./devices/hostdev") is None

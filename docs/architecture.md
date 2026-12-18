@@ -20,10 +20,17 @@ inbound connections, special destinations, host addresses, local and VPN routes,
 and configured public management or hairpin addresses. Refresh it when topology
 changes. A router's public management address needs explicit configuration.
 
-Only the recorded phone serial is eligible. A udev rule triggers a oneshot that
-checks the device again, rejects USB networking and updates the USB assignment
-without starting the VM. The phone needs its own isolated Wi-Fi and guest ADB
-authorization. The VM filter cannot protect the phone's separate network path.
+The persistent VM definition has no USB passthrough. On VM start, a libvirt
+QEMU hook checks the domain UUID and queues a systemd oneshot without waiting
+for it. A udev rule triggers the same service on phone connection and removal.
+The service reads the VM UUID and USB serial from `/etc/agent-vm/phone.json`.
+It looks up the running VM by UUID and checks the phone's current USB address
+and interfaces. Only a single matching serial with tethering off is eligible
+for live attachment. A missing phone leaves the VM usable without it.
+
+The USB serial is reported by the device and can be spoofed. The phone needs
+its own isolated Wi-Fi and guest ADB authorization. The VM filter cannot
+protect the phone's separate network path.
 
 The owner and Ansible use the same dedicated P-384 key. NoCloud generates a
 P-384 host key in the guest. The controller reads the public key through QEMU
