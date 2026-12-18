@@ -67,7 +67,10 @@ reboots if required. It starts LightDM, Brave and DSH. It stops before the
 welcome and watchdogs. Provisioning requires `activation.verified: false` so
 a previous acceptance cannot carry over to a fresh VM. Retry an interrupted
 initial install with the same playbook and inputs. It can start the VM.
-Completed installations are protected from routine guest reinstallation.
+If the guest finished installation before the Framework recorded completion,
+the retry checks the installed session name, skips guest installation and
+updates the Framework record. A different session name stops the retry.
+Once the Framework records completion, it refuses further provisioning.
 
 ## Access and acceptance
 

@@ -11,10 +11,27 @@
     path: /var/lib/agent-vm/installed
   register: installed
 
-- name: Leave completed installations to the agent
-  ansible.builtin.assert:
-    that: not installed.stat.exists
-    fail_msg: Installation already completed. Use activate.yaml or maintain-host.yaml.
+- name: Finish a provisioning run interrupted after the guest was installed
+  when: installed.stat.exists
+  block:
+    - name: Read the existing installation marker
+      ansible.builtin.slurp:
+        src: "{{ installed.stat.path }}"
+      register: marker
+      when: installed.stat.isreg
+
+    - name: Require the same installed session
+      ansible.builtin.assert:
+        that:
+          - installed.stat.isreg
+          - (marker.content | b64decode).splitlines() == [deployment.session_name]
+        fail_msg: The guest installation marker does not match the requested session.
+
+    - name: Let the Framework record completion without reinstalling the guest
+      ansible.builtin.set_fact:
+        installation_complete: true
+
+    - ansible.builtin.meta: end_role
 
 - name: Upgrade all installed Ubuntu packages on first provision
   ansible.builtin.apt:
