@@ -2,7 +2,7 @@
 
 Provision one Ubuntu 26.04 amd64 VM on the Framework. The host manages virtual
 hardware, network isolation, the dedicated Android phone and rotating disk
-backups. Wint owns the Xfce desktop, DSH Standard profile and editable watchdogs
+backups. The agent owns the Xfce desktop, DSH Standard profile and editable watchdogs
 after one-time activation.
 
 Start with [operations](docs/operations.md) and a private copy of

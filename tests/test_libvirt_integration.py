@@ -8,6 +8,7 @@ No disk, network, USB device or inference service is started by this test.
 
 import json
 import os
+import shutil
 import subprocess
 import uuid
 import xml.etree.ElementTree as ET
@@ -22,68 +23,109 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_actual_ansible_redefinition_preserves_all_uuids(settings, tmp_path):
+@pytest.fixture
+def disposable(settings, tmp_path):
+    """Run the host role with only private files and inactive libvirt definitions."""
     name = "agent-vm-retry-test-" + uuid.uuid4().hex[:8]
-    settings["host"].update(vm_name=name, disk_dir=str(tmp_path / "unused-disk"))
+    disk_dir = tmp_path / "vm"
+    key = tmp_path / "key"
+    record = tmp_path / "etc/ownership.json"
+    settings["host"].update(vm_name=name, disk_dir=str(disk_dir), disk_gib=1, ssh_private_key=str(key))
     settings["network"].update(name=name, bridge="avt" + uuid.uuid4().hex[:6])
-    tasks = yaml.safe_load((ROOT / "ansible/roles/host/tasks/configure.yaml").read_text())
-    names = {
+    role = tmp_path / "roles/trial_host"
+    shutil.copytree(ROOT / "ansible/roles/host", role)
+    tasks = role / "tasks"
+    # No host services, devices or network activation. Keep real definition,
+    # verification, media publication, confirmation checks and removal tasks.
+    definitions = {
         "Preserve the assigned filter, network and VM UUIDs",
         "Apply authoritative filter through libvirt lifecycle",
         "Define isolated NAT network",
         "Define VM with its filter and dedicated USB identity",
     }
-    tasks = [task for task in tasks if task.get("name") in names]
-    assert len(tasks) == len(names)
-    # Execute the real tasks outside the role without changing their behavior;
-    # only resolve the role-relative template lookups for the temporary play.
-    for task in tasks:
-        for module in ["ansible.builtin.command"]:
-            for key, value in task.get(module, {}).items():
-                if isinstance(value, str):
-                    for template in ["filter.xml.j2", "network.xml.j2", "domain.xml.j2"]:
-                        value = value.replace(
-                            f"'{template}'", repr(str(ROOT / "ansible/roles/host/templates" / template))
-                        )
-                    task[module][key] = value
+    configure = tasks / "configure.yaml"
+    selected = [task for task in yaml.safe_load(configure.read_text()) if task.get("name") in definitions]
+    assert len(selected) == len(definitions)
+    helper = next(
+        t for t in yaml.safe_load(configure.read_text()) if t.get("name") == "Install shared backup script"
+    )
+    helper["ansible.builtin.copy"]["dest"] = str(tmp_path / "backup-helper")
+    configure.write_text(yaml.safe_dump([*selected, helper]))
+    teardown = tasks / "teardown.yaml"
+    reset = []
+    for task in yaml.safe_load(teardown.read_text()):
+        if "ansible.builtin.pause" in task:
+            task = {"ansible.builtin.set_fact": {"confirmation": {"user_input": "{{ answer }}"}}}
+        if "ansible.builtin.systemd_service" in task or "ansible.builtin.command" in task:
+            continue
+        if task.get("ansible.builtin.file", {}).get("path", "").startswith("/etc/"):
+            continue
+        reset.append(task)
+    teardown.write_text(yaml.safe_dump(reset))
+    ownership = tasks / "ownership.yaml"
+    ownership.write_text(
+        ownership.read_text().replace("record.stat.uid == 0", f"record.stat.uid == {os.getuid()}")
+    )
+    disk = tasks / "disk.yaml"
+    build = yaml.safe_load(disk.read_text())
+    for task in build:
+        for field in ("owner", "group"):
+            task.get("ansible.builtin.file", {}).pop(field, None)
+    disk.write_text(yaml.safe_dump(build))
+    (tasks / "media.yaml").write_text("""
+- ansible.builtin.command:
+    argv: [qemu-img, create, -f, qcow2, "{{ install_dir }}/disk.qcow2", 1G]
+- ansible.builtin.copy:
+    content: synthetic
+    dest: "{{ install_dir }}/seed.iso"
+""")
     play = tmp_path / "play.yaml"
-    env = {
-        **os.environ,
-        "ANSIBLE_HOME": os.environ.get("ANSIBLE_HOME", str(tmp_path / "ansible-home")),
-        "ANSIBLE_CONFIG": str(ROOT / "ansible/ansible.cfg"),
-    }
-    plan = {"ids": {k: str(uuid.uuid4()) for k in ("domain", "network", "filter")}}
     protected = ["10.0.0.0/8"]
 
-    def apply():
+    def apply(*steps, answer="DELETE", error=None):
         play.write_text(
             yaml.safe_dump(
                 [
                     {
-                        "name": "Disposable libvirt reprovision test",
                         "hosts": "localhost",
                         "connection": "local",
                         "gather_facts": False,
                         "vars": {
                             "ansible_python_interpreter": "/usr/bin/python3",
                             "settings": settings,
-                            "plan": plan,
-                            "phone_device": dict(vendor="18d1", product="4ee7", bus=3, device=3),
+                            "source_root": str(ROOT),
+                            **yaml.safe_load((ROOT / "ansible/vars/ssh.yaml").read_text()),
+                            "ownership_file": str(record),
+                            "host_files": [str(disk_dir / path) for path in ("disk.qcow2", "seed.iso")]
+                            + [str(tmp_path / "backup-helper")],
+                            "phone_device": {},
                             "protected_cidrs": protected,
+                            "answer": answer,
                         },
-                        "tasks": tasks,
+                        "tasks": [
+                            {"ansible.builtin.import_role": {"name": "trial_host", "tasks_from": step}}
+                            for step in steps
+                        ],
                     }
                 ]
             )
         )
         result = subprocess.run(
             [str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", str(play)],
-            env=env,
+            env={
+                **os.environ,
+                "ANSIBLE_HOME": str(tmp_path / "ansible-home"),
+                "ANSIBLE_CONFIG": str(ROOT / "ansible/ansible.cfg"),
+            },
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=100,
         )
-        assert result.returncode == 0, result.stdout + result.stderr
+        output = result.stdout + result.stderr
+        if error:
+            assert result.returncode and error in output, output[-2600:]
+        else:
+            assert result.returncode == 0, output[-2600:]
 
     def inspect():
         return json.loads(
@@ -102,20 +144,7 @@ def test_actual_ansible_redefinition_preserves_all_uuids(settings, tmp_path):
         )
 
     try:
-        apply()
-        initial = inspect()
-        # A retry must apply actual configuration changes to the same objects.
-        protected.append("203.0.113.0/24")
-        settings["host"]["vcpus"] = 2
-        settings["network"]["guest_ip"] = "192.168.127.3"
-        apply()
-        updated = inspect()
-        assert [row[0] for row in initial] == [row[0] for row in updated]
-        assert "203.0.113.0" in updated[0][1]
-        assert ET.fromstring(updated[1][1]).find("./ip/dhcp/host").get("ip") == "192.168.127.3"
-        assert ET.fromstring(updated[2][1]).findtext("vcpu") == "2"
-        apply()
-        assert [row[0] for row in inspect()] == [row[0] for row in initial]
+        yield apply, inspect, protected, record
     finally:
         subprocess.run(
             [
@@ -148,3 +177,56 @@ finally:
             text=True,
             timeout=15,
         )
+
+
+def test_actual_ansible_redefinition_preserves_all_uuids(settings, disposable, tmp_path):
+    apply, inspect, protected, _ = disposable
+    apply("ownership", "reserve", "disk", "configure")
+    initial = inspect()
+    known = tmp_path / "key.known_hosts"
+    known.write_text(f"# agent-vm {initial[2][0]}\n192.168.127.2 ecdsa-sha2-nistp384 synthetic\n")
+    protected.append("203.0.113.0/24")
+    settings["host"]["vcpus"] = 2
+    settings["network"]["guest_ip"] = "192.168.127.3"
+    apply("ownership", "capacity", "configure", "ssh-client")
+    assert known.read_text().endswith("192.168.127.3 ecdsa-sha2-nistp384 synthetic\n")
+    assert "HostName 192.168.127.3" in (tmp_path / "key.config").read_text()
+    updated = inspect()
+    assert [row[0] for row in initial] == [row[0] for row in updated]
+    assert "203.0.113.0" in updated[0][1]
+    assert ET.fromstring(updated[1][1]).find("./ip/dhcp/host").get("ip") == "192.168.127.3"
+    assert ET.fromstring(updated[2][1]).findtext("vcpu") == "2"
+    apply("ownership", "configure")
+    assert [row[0] for row in inspect()] == [row[0] for row in initial]
+
+
+def test_reset_interrupted_then_completed_install(disposable, tmp_path):
+    apply, inspect, _, record = disposable
+    disk = tmp_path / "vm/disk.qcow2"
+    seed = disk.with_name("seed.iso")
+    preserved = [tmp_path / name for name in ("key", "key.pub", "previous.qcow2", "backup")]
+    for path in preserved:
+        path.write_text("keep")
+    apply("ownership", "reserve", "disk")
+    interrupted = json.loads(record.read_text())
+    apply("teardown", answer="cancel", error="Reset cancelled")
+    assert disk.exists() and seed.exists()
+    apply("teardown")
+    assert not any(path.exists() for path in (disk, seed, record))
+    install = ("ownership", "reserve", "disk", "configure", "ssh-client", "installed")
+    apply(*install)
+    completed = json.loads(record.read_text())
+    assert completed["installed"] and completed["ids"] != interrupted["ids"]
+    assert inspect()[2][0] == completed["ids"]["domain"]
+    apply("ownership", "reserve", error="Use host maintenance")
+    config = tmp_path / "key.config"
+    helper = tmp_path / "backup-helper"
+    assert helper.read_text().splitlines()[2:] == (ROOT / "host/backup.py").read_text().splitlines()[1:]
+    assert config.exists()
+    seed.unlink()  # retry a partially completed reset
+    apply("teardown")
+    assert not any(path.exists() for path in (disk, config, helper, record))
+    apply("teardown")
+    apply(*install)
+    assert inspect()[2][0] != completed["ids"]["domain"]
+    assert all(path.read_text() == "keep" for path in preserved)

@@ -1,120 +1,154 @@
-from unittest.mock import Mock
+"""Ownership guards inspect real files and synthetic libvirt XML without mutations."""
+
 import importlib.util
-import json
+import os
+import sys
+import xml.etree.ElementTree as ET
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
+from jinja2 import Environment, StrictUndefined
 from conftest import ROOT
 
-spec = importlib.util.spec_from_file_location("lifecycle", ROOT / "ansible/roles/host/files/lifecycle.py")
+ROLE = ROOT / "ansible/roles/host"
+spec = importlib.util.spec_from_file_location("inspect_host", ROLE / "files/inspect_host.py")
 host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
 
 
-def test_hardware_changes_require_cold_guest():
-    old = dict(vcpus=4, disk_gib=100)
-    new = dict(vcpus=12, disk_gib=250)
-    assert host.check_changes(old, old, True, False) == []
-    assert host.check_changes(old, new, False, False) == ["vcpus", "disk_gib"]
-    with pytest.raises(RuntimeError, match="Shut down"):
-        host.check_changes(old, new, True, False)
-    with pytest.raises(RuntimeError, match="Managed save"):
-        host.check_changes(old, new, False, True)
-    with pytest.raises(RuntimeError, match="shrink"):
-        host.check_changes(new, old, False, False)
+def test_reserved_path_cannot_authorize_deletion(tmp_path):
+    disk = tmp_path / "disk.qcow2"
+    assert host.owned_files([disk], tmp_path, "id") == []
+    disk.write_bytes(b"foreign")
+    with pytest.raises(RuntimeError, match="identity"):
+        host.owned_files([disk], tmp_path, "id")
+    os.setxattr(disk, "user.agent-vm", b"id:disk.qcow2")
+    assert host.owned_files([disk], tmp_path, "id") == [str(disk)]
+    disk.rename(tmp_path / "retained.qcow2")
+    disk.write_bytes(b"replacement")
+    with pytest.raises(RuntimeError, match="identity"):
+        host.owned_files([disk], tmp_path, "id")
+    assert disk.read_bytes() == b"replacement"
+
+
+def test_interrupted_workspace_requires_marker_and_known_files(tmp_path):
+    staging = tmp_path / ".install-id"
+    staging.mkdir()
+    (staging / "disk.qcow2").touch()
+    with pytest.raises(RuntimeError, match="workspace"):
+        host.installation_workspace(tmp_path, "id")
+    (staging / ".owner").write_text("id\n")
+    assert host.installation_workspace(tmp_path, "id") == str(staging)
+    (staging / "unrelated").touch()
+    with pytest.raises(RuntimeError, match="workspace"):
+        host.installation_workspace(tmp_path, "id")
+
+
+def test_reject_foreign_files_and_symlinks(tmp_path):
+    config = tmp_path / "ssh.config"
+    config.write_text("# agent-vm id\n")
+    assert host.owned_files([config], tmp_path / "vm", "id") == [str(config)]
+    with pytest.raises(RuntimeError):
+        host.owned_files([config], tmp_path / "vm", "other")
+    link = tmp_path / "link"
+    link.symlink_to(config)
+    with pytest.raises(RuntimeError):
+        host.owned_files([link], tmp_path / "vm", "id")
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        "<interface><source network='net'/></interface>",
+        "<interface><source bridge='br1'/></interface>",
+        "<interface><filterref filter='vm-internet'/></interface>",
+        "<disk><source file='/vm/disk.qcow2'/></disk>",
+        "<disk><backingStore><source file='/vm/disk.qcow2'/></backingStore></disk>",
+    ],
+)
+def test_shared_resources_are_refused(device):
+    from pathlib import Path
+
+    root = ET.fromstring(f"<domain><devices>{device}</devices></domain>")
+    with pytest.raises(RuntimeError, match="Another VM"):
+        host.check_other_domain(root, "net", "br1", "vm-internet", {Path("/vm/disk.qcow2")})
 
 
 @pytest.fixture
-def deployment(settings, tmp_path, monkeypatch):
-    monkeypatch.setattr(host, "STATE", tmp_path / "etc/ownership.json")
-    monkeypatch.setattr(host, "SYSTEMD", tmp_path / "units")
-    monkeypatch.setattr(host, "PROGRAMS", tmp_path / "programs")
-    monkeypatch.setattr(host, "FILES", [tmp_path / "helper"])
-    monkeypatch.setattr(host, "run", Mock())
-    settings["host"].update(disk_dir=str(tmp_path), ssh_private_key=str(tmp_path / "key"))
-    args = dict(host=settings["host"], network=settings["network"], templates="current", mode="provision")
-    conn = Mock()
-    conn.listAllDomains.return_value = []
-    conn.listAllNetworks.return_value = []
-    conn.listAllNWFilters.return_value = []
-    plan = host.manage(conn, args)
-    disk = tmp_path / "disk.qcow2"
-    disk.write_text("original")
-    domain = Mock()
-    domain.name.return_value = args["host"]["vm_name"]
-    domain.XMLDesc.return_value = (
-        f"<domain><devices><disk device='disk'><source file='{disk}'/></disk></devices></domain>"
+def inventory(settings, monkeypatch, tmp_path):
+    settings["host"]["disk_dir"] = str(tmp_path / "vm")
+    monkeypatch.setitem(
+        sys.modules,
+        "libvirt",
+        SimpleNamespace(
+            VIR_DOMAIN_XML_INACTIVE=2,
+            VIR_NETWORK_XML_INACTIVE=1,
+            VIR_DOMAIN_SHUTOFF=5,
+            VIR_DOMAIN_SHUTOFF_UNKNOWN=0,
+            VIR_DOMAIN_SHUTOFF_SHUTDOWN=1,
+        ),
     )
-    domain.UUIDString.return_value = plan["ids"]["domain"]
-    domain.isActive.return_value = domain.hasManagedSaveImage.return_value = False
-    conn.listAllDomains.return_value = [domain]
-    host.manage(conn, dict(args, mode="record"))
-    host.manage(conn, dict(args, mode="installed"))
-    return conn, args, domain, disk
+
+    def definition(name):
+        return (
+            Environment(undefined=StrictUndefined)
+            .from_string((ROLE / "templates" / f"{name}.xml.j2").read_text())
+            .render(settings=settings, phone_device={})
+        )
+
+    vm, net = Mock(), Mock()
+    vm.name.return_value = settings["host"]["vm_name"]
+    vm.UUIDString.return_value = "vm"
+    vm.isActive.return_value = False
+    vm.state.return_value = (5, 1)
+    vm.hasManagedSaveImage.return_value = False
+    vm.XMLDesc.return_value = definition("domain")
+    net.name.return_value = settings["network"]["name"]
+    net.UUIDString.return_value = "net"
+    net.XMLDesc.return_value = definition("network")
+    conn = Mock()
+    conn.listAllDomains.return_value = [vm]
+    conn.listAllNetworks.return_value = [net]
+    conn.listAllNWFilters.return_value = []
+
+    def inspect():
+        return host.inspect(
+            conn, settings["host"], settings["network"], {"domain": "vm", "network": "net"}, []
+        )
+
+    return vm, inspect
 
 
-def test_reject_reprovision_and_unowned_objects(deployment):
-    conn, args, domain, disk = deployment
-    with pytest.raises(RuntimeError, match="Already installed"):
-        host.manage(conn, args)
-    domain.UUIDString.return_value = "other"
-    for mode in ["teardown", "maintain"]:
-        with pytest.raises(RuntimeError, match="Unowned"):
-            host.manage(conn, dict(args, mode=mode, scope="all", choice="delete"))
-    assert disk.read_text() == "original"
-    domain.undefine.assert_not_called()
-
-
-@pytest.mark.parametrize("scope, choice", [("vm", "retain"), ("all", "delete")])
-def test_teardown_only_owned_resources(deployment, scope, choice):
-    conn, args, domain, disk = deployment
-    helper = host.FILES[0]
-    helper.touch()
-    unrelated = disk.with_name("historical-backup")
-    unrelated.touch()
-    options = dict(args, mode="teardown", scope=scope, choice=choice)
-    with pytest.raises(ValueError):
-        host.manage(conn, dict(options, choice=""))
+def test_libvirt_is_the_current_hardware_inventory(settings, inventory):
+    domain, inspect = inventory
     domain.isActive.return_value = True
-    with pytest.raises(RuntimeError, match="Shut down"):
-        host.manage(conn, options)
-    assert disk.exists()
-    domain.undefine.assert_not_called()
-    domain.isActive.return_value = False
-    host.manage(conn, options)
-    domain.undefine.assert_called_once()
-    domain.create.assert_not_called()
-    assert unrelated.exists() and not disk.exists()
-    assert host.STATE.exists() == helper.exists() == (scope == "vm")
-    retained = disk.with_name(f"retained-{domain.UUIDString()}.qcow2")
-    if choice == "retain":
-        assert retained.read_text() == "original"
-        assert not json.loads(host.STATE.read_text())["installed"]
-    else:
-        assert not retained.exists()
-
-
-def test_replacement_does_not_claim_an_unrelated_disk(deployment):
-    conn, args, domain, disk = deployment
-    host.manage(conn, dict(args, mode="teardown", scope="vm", choice="retain"))
-    conn.listAllDomains.return_value = []
-    disk.write_text("foreign")
-    with pytest.raises(RuntimeError, match="waiting for replacement"):
-        host.manage(conn, dict(args, mode="teardown", scope="all", choice="delete"))
-    assert disk.read_text() == "foreign"
-
-
-def test_maintenance_leaves_live_domain_running(deployment):
-    conn, args, domain, _ = deployment
-    domain.isActive.return_value = True
-    args["network"]["protected_cidrs"].append("198.51.100.1/32")
-    plan = host.manage(conn, dict(args, mode="maintain"))
-    assert plan["active"] and not plan["changes"]
+    settings["network"]["protected_cidrs"].append("198.51.100.1/32")
+    state = inspect()
+    assert state["active"] and not state["network_changed"] and not state["hardware_changed"]
+    settings["host"]["vcpus"] += 1
+    assert inspect()["hardware_changed"]
+    settings["network"]["gateway"] = "192.168.127.10"
+    assert inspect()["network_changed"]
     domain.create.assert_not_called()
     domain.destroy.assert_not_called()
-    domain.shutdown.assert_not_called()
+
+
+def test_refuse_saved_ram_unclean_shutdown_and_foreign_domain(inventory):
+    domain, inspect = inventory
+    domain.hasManagedSaveImage.return_value = True
+    with pytest.raises(RuntimeError, match="saved"):
+        inspect()
+    domain.hasManagedSaveImage.return_value = False
+    domain.state.return_value = (5, 2)
+    with pytest.raises(RuntimeError, match="shutdown"):
+        inspect()
+    domain.UUIDString.return_value = "other"
+    with pytest.raises(RuntimeError, match="Unowned"):
+        inspect()
 
 
 def test_backup_rejects_reused_domain_name(monkeypatch, tmp_path):
-    import sys
     from host.backup import copy_vm
 
     monkeypatch.setitem(sys.modules, "libvirt", Mock())

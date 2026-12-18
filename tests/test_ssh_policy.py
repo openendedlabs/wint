@@ -24,7 +24,13 @@ def render(path, settings, policy):
     env = Environment(undefined=StrictUndefined, keep_trailing_newline=True)
     env.filters["to_json"] = json.dumps
     owner_kex = {"stdout_lines": subprocess.check_output(["ssh", "-Q", "kex"], text=True).splitlines()}
-    context = {"owner_kex": owner_kex, "settings": settings, "playbook_dir": str(ROOT / "ansible"), **policy}
+    context = {
+        "owned": {"ids": {"domain": "synthetic"}},
+        "owner_kex": owner_kex,
+        "settings": settings,
+        "playbook_dir": str(ROOT / "ansible"),
+        **policy,
+    }
 
     def lookup(kind, path):
         if kind == "ansible.builtin.file":

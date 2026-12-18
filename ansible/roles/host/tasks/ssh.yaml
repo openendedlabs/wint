@@ -1,14 +1,3 @@
-- name: Inspect the owner's supported SSH key exchange algorithms
-  become: false
-  ansible.builtin.command: ssh -Q kex
-  register: owner_kex
-  changed_when: false
-
-- name: Require the configured hybrid without a classical-only fallback
-  ansible.builtin.assert:
-    that: ssh_hybrids | intersect(owner_kex.stdout_lines) | length > 0
-    fail_msg: The controller's OpenSSH must support the configured post-quantum hybrid.
-
 - name: Inspect the dedicated controller key directory
   become: false
   ansible.builtin.stat:
@@ -73,9 +62,4 @@
       - "lookup('ansible.builtin.file', settings.host.ssh_public_key_file).split()[0] == ssh_auth_algorithm"
     fail_msg: Supply a dedicated ECDSA P-384 key pair; existing keys are never overwritten.
 
-- name: Install the owner's VM-specific SSH client configuration
-  become: false
-  ansible.builtin.template:
-    src: ssh-client.conf.j2
-    dest: "{{ settings.host.ssh_private_key }}.config"
-    mode: '0600'
+- ansible.builtin.import_tasks: ssh-client.yaml

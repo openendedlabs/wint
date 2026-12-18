@@ -1,12 +1,13 @@
 - ansible.builtin.import_tasks: ownership.yaml
-  vars:
-    host_operation: maintain
-- name: Explain cold configuration changes before applying them
-  ansible.builtin.debug:
-    msg: "Changes effective on the next boot: {{ plan.changes | join(', ') }}"
-  when: plan.changes | length > 0
+- name: Require the existing deployment for maintenance
+  ansible.builtin.assert:
+    that:
+      - current.domain and current.network and current.filter
+      - working_disk in current.files
+      - settings.host.disk_dir + '/seed.iso' in current.files
+    fail_msg: An incomplete installation needs a provisioning retry or a reset.
 - ansible.builtin.import_tasks: capacity.yaml
-  when: not plan.active
 - ansible.builtin.import_tasks: configure.yaml
   vars:
     allow_absent_phone: true
+- ansible.builtin.import_tasks: ssh-client.yaml

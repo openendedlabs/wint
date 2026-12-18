@@ -1,0 +1,5 @@
+- name: Protect the completed installation from provisioning retries
+  ansible.builtin.copy:
+    content: "{{ owned | combine({'installed': true}) | to_nice_json }}"
+    dest: "{{ ownership_file }}"
+    mode: '0600'

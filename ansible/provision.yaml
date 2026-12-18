@@ -19,7 +19,7 @@
       become: true
     - ansible.builtin.import_tasks: tasks/connect.yaml
 
-- name: Finish first boot and install Wint for acceptance
+- name: Finish first boot and install the agent for acceptance
   hosts: agent_guest
   become: true
   tasks:
@@ -27,7 +27,7 @@
         name: host
         tasks_from: first-boot
     - ansible.builtin.import_role:
-        name: wint
+        name: agent
 
 - name: Close the initial installation on the Framework
   hosts: localhost
@@ -37,8 +37,6 @@
   tasks:
     - ansible.builtin.import_role:
         name: host
-        tasks_from: ownership
-      vars:
-        host_operation: installed
+        tasks_from: installed
       become: true
       when: hostvars['agent_guest'].installation_complete | default(false)

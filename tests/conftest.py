@@ -25,7 +25,7 @@ def settings():
             owner_user="owner",
             repository_url="https://github.com/example/vm",
             unix_user="river",
-            session_name="river",
+            session_name="observatory",
             timezone="Europe/Berlin",
         ),
     }

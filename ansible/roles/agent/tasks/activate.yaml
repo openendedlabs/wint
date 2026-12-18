@@ -12,7 +12,7 @@
 - name: Complete any interrupted activation
   when: not activated.stat.exists
   block:
-    - name: Look up Wint's user manager
+    - name: Look up the agent's user manager
       ansible.builtin.getent:
         database: passwd
         key: "{{ deployment.unix_user }}"

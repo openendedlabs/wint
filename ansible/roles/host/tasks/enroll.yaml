@@ -1,7 +1,7 @@
 - name: Start the VM only for initial installation
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', start, "{{ settings.host.vm_name }}"]
-  when: not plan.active
+  when: not current.active
 
 - name: Verify the running domain actually uses the isolation policy
   ansible.builtin.script:
@@ -27,8 +27,9 @@
 
 - name: Enroll the hypervisor-verified guest host key for the controller
   become: false
-  ansible.builtin.known_hosts:
-    name: "{{ settings.network.guest_ip }}"
-    key: "{{ guest_host_key.stdout | trim }}"
-    path: "{{ settings.host.ssh_private_key }}.known_hosts"
-    state: present
+  ansible.builtin.copy:
+    content: |
+      # agent-vm {{ owned.ids.domain }}
+      {{ guest_host_key.stdout | trim }}
+    dest: "{{ settings.host.ssh_private_key }}.known_hosts"
+    mode: '0600'

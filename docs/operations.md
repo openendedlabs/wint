@@ -15,7 +15,8 @@ fields and protect this file and `../.env` with mode 0600. Set
 and `BITWARDEN_MASTER_PASSWORD` in the dotenv file. Ansible parses it without
 shell evaluation. Keep debug and diff logging off.
 
-- Set `deployment.owner_user` to the guest SSH administrator, `unix_user` to
+- Set `agent.name` and `agent.nickname` for personal references. Set
+  `deployment.owner_user` to the guest SSH administrator, `unix_user` to
   the separate desktop administrator and `session_name` to the designated
   Standard session. Use the public HTTPS repository URL without a trailing
   slash for `deployment.repository_url`.
@@ -28,7 +29,8 @@ shell evaluation. Keep debug and diff logging off.
   in an SSH agent first. Reserve the adjacent `.config` and `.known_hosts` files.
 - Use a dedicated VM directory such as `/var/lib/libvirt/images/agent-vm` and
   separate backup destination such as `/var/lib/agent-vm-backups`. Budget for
-  three backups, an in-progress replacement and a temporary live disk copy.
+  three backups and one replacement on the same filesystem. A separate
+  backup filesystem also needs temporary space on the working volume.
   Never point these settings at shared directories.
 - Set `phone.usb_serial` using `python3 host/discover.py`. Attach the phone in
   USB debugging mode with tethering off. Isolate its Wi-Fi from the LAN and
@@ -69,7 +71,7 @@ Completed installations are protected from routine guest reinstallation.
 
 Use `virt-viewer --connect qemu:///system VM_NAME` or virt-manager locally.
 Connect as the owner with `ssh -F KEY_PATH.config GUEST_IP`. Inside the desktop
-use Wint's terminal. The DSH URL in `journalctl --user -u dsh.service` grants
+use the agent's terminal. The DSH URL in `journalctl --user -u dsh.service` grants
 access. Keep it private and keep ports 3080 and 9222 on guest loopback.
 
 Before activation, check the following.
@@ -80,7 +82,7 @@ Before activation, check the following.
    internet access, listeners, credential modes and the assigned devices.
    Inspect live filter rules and check LAN, VPN, router and phone isolation
    independently. Authorize the guest's ADB fingerprint on the phone and
-   confirm `adb devices` works as Wint after a USB address change.
+   confirm `adb devices` works as the agent after a USB address change.
 2. Confirm `systemctl is-enabled apt-daily-upgrade.timer` and
    `sudo unattended-upgrade --dry-run` succeed. Check the installed kernel
    and absence of `/var/run/reboot-required`. Confirm both watchdog timers are
@@ -103,7 +105,9 @@ Before activation, check the following.
 Additional opt-in tests use disposable local resources. Set `SSH_INTEGRATION=1`
 and optionally `SSH_TEST_SSHD` for the loopback SSH test. Set
 `LIBVIRT_INTEGRATION=1 BACKUP_INTEGRATION=1` for temporary inactive definitions
-and a synthetic disk. Run these with `uv run pytest -q`.
+and synthetic disks. The lifecycle test resets interrupted and completed
+installations and reuses their names and paths without booting a guest or
+changing host services. Run these with `uv run pytest -q`.
 
 ## Activate once
 
@@ -116,14 +120,14 @@ After acceptance set `activation.verified: true` in the private file. From
 
 Retry this command if interrupted. The same welcome request ID is reused.
 The guest marker `/var/lib/agent-vm/activated` is written after both timers
-start. Subsequent runs leave Wint's choices alone. Acknowledged messages can
+start. Subsequent runs leave the agent's choices alone. Acknowledged messages can
 be lost during shutdown. See [delivery observations](architecture.md#activation-and-delivery)
 and check Gmail directly after downtime.
 
-Wint's scripts are in `~/agent-vm/runtime/bootstrap/`, private settings in
+The agent's scripts are in `~/agent-vm/runtime/bootstrap/`, private settings in
 `~/.config/SESSION_NAME/`, DSH credentials in `~/.dsh/.credentials.yaml` and
 mail receipts in `~/.local/state/agent-vm/delivery.sqlite3`. The Bitwarden
-password is `~/.config/SESSION_NAME/bitwarden-master-password`. As Wint, edit
+password is `~/.config/SESSION_NAME/bitwarden-master-password`. As the agent, edit
 units in `~/.config/systemd/user/` and reload the user manager after edits.
 
 ```sh
@@ -151,7 +155,8 @@ policy, phone handling, backup schedules or host programs.
 
 This playbook never starts or stops the domain or connects to the guest.
 It refuses changes with a managed save and flags hardware or topology changes
-that need shutdown. Keep the enrolled IP and resource identities stable.
+that need shutdown. Keep the VM name, network name, disk directory and key
+path stable.
 For growth, back up first, shut down, increase `host.disk_gib`, run maintenance,
 then check partition and filesystem sizes inside the guest after boot. Expand
 them as needed. Shrinking is refused. Recheck connectivity after changing
@@ -177,30 +182,30 @@ The inspection command verifies the manifest and opens the disk read-only
 with guestfish. Use `ls /home` and `exit` at its prompt. No restored domain
 is defined or booted. Exit promptly to release the backup rotation lock.
 
-## Deliberate return to service
+Each copy also contains the domain, network and filter XML, NoCloud seed
+and SHA256 manifest. Keep them together for a deliberate return to service
+later. All three copies on one SSD share the risk of loss or drive failure.
 
-Stop the original and disable its backup timers. Prepare a stopped replacement
-in a fresh private directory with
-`sudo python3 host/restore.py BACKUP NEW_DIRECTORY --name NEW_NAME --connected`.
-The command leaves the definition in `NEW_DIRECTORY/domain.xml`. Review the
-network and filter, refresh the phone address and check SSH enrollment before
-any explicit return to service. Never connect two copies with the same
-identity. A restored domain has a new UUID and needs separate ownership review.
-The initial installer must never be run against the restored guest.
+## Reset the deployment
 
-## Teardown
-
-Shut down cleanly first. Specify both `teardown_scope` and `disk_action`.
-The example keeps the disk and leaves Framework infrastructure for replacement.
+This permanently deletes the working disk and all of the agent's current
+state on it. Check the latest backup first. If RAM was saved, resume the
+VM and shut it down cleanly. Wait for the VM to stop. From `ansible/` run
 
 ```sh
-../.venv/bin/ansible-playbook -i localhost, teardown-host.yaml --ask-become-pass -e teardown_scope=vm -e disk_action=retain
+../.venv/bin/ansible-playbook -i localhost, teardown-host.yaml --ask-become-pass
 ```
 
-The retained disk is renamed to `retained-UUID.qcow2` beside the old disk.
-Backup timers stop until replacement. Use `teardown_scope=all` to remove the
-project network, filter, systemd units, USB rule, generated SSH configuration
-and installed helpers too. Only `disk_action=delete` deletes the working disk.
-Historical backups, previously retained disks, dedicated keys and shared
-packages remain. Archive any historical slots you want to keep before starting
-a replacement that uses the same rotating backup destination.
+Check the displayed VM and disk path and type `DELETE` once to proceed.
+Ansible stops the project's timers and services, removes the VM, media,
+network, filter, phone rules, helpers and generated SSH files, then deletes
+the ownership record. No guest login is needed. The same command handles
+interrupted installations and can be retried after partial removal.
+If ownership is uncertain or another VM uses a resource, resolve the conflict
+before retrying.
+
+Backups, previously retained disks, the SSH key pair, private deployment
+inputs and shared packages remain. Archive any backup slots you want to keep
+before the new installation resumes rotation. Set `activation.verified` back
+to false, run `provision.yaml` again with the same names and paths, repeat
+acceptance, then activate the new agent.

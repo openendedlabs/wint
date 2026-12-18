@@ -19,6 +19,8 @@ work = Path(sys.argv[2])
 name = "agent-vm-backup-test-" + uuid.uuid4().hex[:8]
 disk = work / "source.qcow2"
 destination = work / "retained"
+seed = work / "seed.iso"
+seed.write_bytes(b"synthetic seed")
 subprocess.run(["qemu-img", "create", "-f", "qcow2", str(disk), "64M"], check=True, capture_output=True)
 conn = libvirt.open("qemu:///system")
 domain = network = policy = None
@@ -33,6 +35,8 @@ try:
       <emulator>/usr/bin/qemu-system-x86_64</emulator>
       <disk type='file' device='disk'><driver name='qemu' type='qcow2'/>
       <source file='{disk}'/><target dev='vda' bus='virtio'/></disk>
+      <disk type='file' device='cdrom'><driver name='qemu' type='raw'/>
+      <source file='{seed}'/><target dev='sda' bus='sata'/><readonly/></disk>
       <interface type='network'><source network='{name}'/><filterref filter='{name}'/></interface>
       </devices></domain>""")
     config = {"vm_name": name, "destination": str(destination)}
@@ -51,6 +55,8 @@ try:
             network = conn.networkLookupByName(name)
             policy = conn.nwfilterLookupByName(name)
             assert not domain.isActive() and not network.isActive()
+            backup.verify(destination / period)
+            assert (destination / period / "seed.iso").read_bytes() == seed.read_bytes()
             subprocess.run(
                 [
                     "qemu-io",
@@ -67,12 +73,12 @@ try:
 
     target = destination / "daily/disk.qcow2"
     before = hashlib.sha256(target.read_bytes()).digest()
-    original_verify = backup.verify
+    original_check = backup.check_disk
 
-    def reject(_directory):
+    def reject(_directory, _size):
         raise RuntimeError("Injected verification failure")
 
-    backup.verify = reject
+    backup.check_disk = reject
     try:
         try:
             backup.backup(config, "daily", connect=lambda _: conn)
@@ -81,7 +87,7 @@ try:
         else:
             raise AssertionError("Injected failure was not raised")
     finally:
-        backup.verify = original_verify
+        backup.check_disk = original_check
         conn = libvirt.open("qemu:///system")
         domain = conn.lookupByName(name)
         network = conn.networkLookupByName(name)

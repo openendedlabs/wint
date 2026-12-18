@@ -1,0 +1,25 @@
+- name: Inspect the owner's supported SSH key exchange algorithms
+  become: false
+  ansible.builtin.command: ssh -Q kex
+  register: owner_kex
+  changed_when: false
+
+- name: Require the configured hybrid without a classical-only fallback
+  ansible.builtin.assert:
+    that: ssh_hybrids | intersect(owner_kex.stdout_lines) | length > 0
+    fail_msg: The controller's OpenSSH must support the configured post-quantum hybrid.
+
+- name: Install the owner's VM-specific SSH client configuration
+  become: false
+  ansible.builtin.template:
+    src: ssh-client.conf.j2
+    dest: "{{ settings.host.ssh_private_key }}.config"
+    mode: '0600'
+
+- name: Keep the enrolled host key when changing the guest address
+  become: false
+  ansible.builtin.replace:
+    path: "{{ settings.host.ssh_private_key }}.known_hosts"
+    regexp: '^[0-9.]+(?= ecdsa-sha2-nistp384 )'
+    replace: "{{ settings.network.guest_ip }}"
+  when: settings.host.ssh_private_key + '.known_hosts' in current.files

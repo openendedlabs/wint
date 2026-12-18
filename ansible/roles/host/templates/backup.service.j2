@@ -1,3 +1,4 @@
+# agent-vm {{ owned.ids.domain }}
 [Unit]
 Description=Complete agent VM backup (%i)
 After=libvirtd.service
@@ -5,7 +6,7 @@ After=libvirtd.service
 [Service]
 Type=oneshot
 UMask=0077
-ExecStart=/usr/local/sbin/agent-vm-backup %i
+ExecStart=/usr/bin/python3 /usr/local/sbin/agent-vm-backup %i
 # Last-resort thaw for service termination, including a killed Python process.
 ExecStopPost=-/usr/bin/flock -x {{ settings.backup.destination }}/.lock /usr/bin/virsh -c qemu:///system domfsthaw {{ settings.host.vm_name }}
 TimeoutStartSec=3h

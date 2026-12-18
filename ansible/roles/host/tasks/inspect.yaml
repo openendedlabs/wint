@@ -1,0 +1,14 @@
+- name: Inspect libvirt, shared resources and file identities without making changes
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "{{ lookup('ansible.builtin.file', role_path + '/files/inspect_host.py') }}"]
+    expand_argument_vars: false
+    stdin: >-
+      {{ {'host': settings.host, 'net': settings.network, 'ids': owned.ids | default({}),
+          'paths': host_files + owner_files} | to_json }}
+  register: inspected
+  check_mode: false
+  changed_when: false
+
+- name: Use current libvirt state
+  ansible.builtin.set_fact:
+    current: "{{ inspected.stdout | from_json }}"

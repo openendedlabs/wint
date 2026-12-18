@@ -74,7 +74,7 @@ def load_config():
 
 @contextlib.contextmanager
 def database(config):
-    """One local producer at a time; SQLite commits only after API acceptance.
+    """Serialize producers and commit receipts only after API acceptance.
 
     Retries reuse the request ID. Upstream acceptance does not guarantee
     persistence or processing. The lock only serializes the two timers.

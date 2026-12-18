@@ -5,9 +5,13 @@
 The host role manages a single libvirt deployment. It owns NoCloud, QEMU Guest
 Agent, SSH enrollment, phone assignment, network policy and disk backups. Defaults
 are 11 GiB RAM, 12 vCPUs and a standalone sparse 250 GiB qcow2 disk. Domain
-autostart stays disabled. The deployment reserves UUIDs and records applied
-hardware in a root-private ownership file. A matching name alone cannot authorize
-replacement or removal.
+autostart stays disabled. The private ownership record holds the resource names,
+paths, libvirt UUIDs and an installation flag. Before publication the installer
+marks the working disk and seed with a deployment-specific extended attribute.
+Their filesystem must support user extended attributes. Reset checks those
+markers and other VMs' storage and network references. Maintenance compares
+actual libvirt definitions and disk capacity with the requested settings.
+Only offline maintenance can change hardware or network topology.
 
 An isolated NAT network admits gateway ARP, DHCP and DNS, owner-initiated SSH,
 return traffic and public IPv4 egress. The NIC filter denies IPv6, unsolicited
@@ -30,9 +34,9 @@ ordinary activity and provides no security boundary between administrators.
 
 ## Guest
 
-The Wint role starts with verified owner SSH, sudo and Python. It upgrades
-Ubuntu packages once, checks automated security updates, sets up Wint's local
-account and installs the runtime. Wint controls the Xorg desktop and user
+The agent role starts with verified owner SSH, sudo and Python. It upgrades
+Ubuntu packages once, checks automated security updates, sets up the agent's local
+account and installs the runtime. The agent controls the Xorg desktop and user
 services. SPICE uses a local Unix socket with clipboard and file transfer off.
 Brave uses one persistent profile. CDP and DSH listen on loopback only. No host
 folders, USB redirection or shared clipboard are configured.
@@ -42,7 +46,7 @@ the installed upstream preset and retains compaction, document, image and
 coding tools. The machine-auth plugin gives a local token holder owner access
 to the DSH API. Brave Search resolves its credential per call, Crawl4AI runs
 locally, and Kagi extraction sends requested URLs to a separate hosted service.
-Wint can read its own secrets. Avoid printing credentials in tool output.
+The agent can read its own secrets. Avoid printing credentials in tool output.
 
 The Pi adapter replaces the Fireworks catalog with the configured model. The
 [1214 model](https://fireworks.ai/models/deepseek-ai/deepseek-v4p1-flash-1214)
@@ -65,10 +69,16 @@ timer checks every minute for running sessions, pending input and cold inboxes.
 Every 30 seconds the email timer checks the owner's mail and steers the
 designated session even when busy. A local lock serializes the two timers.
 
-IMAP UIDs locate messages. The mailbox and full unsigned decimal
+SQLite tracks INBOX UIDVALIDITY and the last processed UID per mailbox.
+A validity change resets the cursor and keeps receipts. Polls search from
+the next UID and ignore repeated older results. The mailbox and full unsigned decimal
 [Gmail message ID](https://developers.google.com/workspace/gmail/imap/imap-extensions)
 identify each DSH request and SQLite receipt across UID changes. A receipt means
 DSH acknowledged the request. Processing and durable storage can happen later.
+IMAP or DSH errors stop the poll before the failed UID. The watcher skips
+sender mismatches and undecodable messages without issuing receipts, logging
+only the Gmail message ID and error class for malformed mail. The originals
+remain in Gmail.
 
 In synthetic Node 24.22.3 tests on unmodified DSH 0.2.3-alpha.4, a welcome
 reached inference once. With the stream held open, two sends of the same
@@ -82,7 +92,21 @@ will skip the message. Check Gmail itself after interruptions.
 
 Host timers maintain one verified independent disk per schedule. Live backups
 use a brief guest filesystem freeze around libvirt backup start. Stopped
-backups never start the domain. Atomic replacement preserves the previous
-copy on verification failure. Inspection opens only the retained disk in a
-read-only libguestfs appliance. Return to service is a separate operation.
-Backups contain credentials and omit RAM and running processes.
+backups never start the domain. QEMU writes into a temporary directory
+beside the working disk. After the job finishes, the backup program restores
+root-only permissions and moves the image into private staging. It converts
+the image when crossing filesystems. QEMU never needs access to retained
+copies. The program checks disk structure, independence and capacity, hashes
+each file once, flushes the files and directory, then publishes atomically.
+Inspection takes the same lock, verifies the stored hashes and opens the disk
+in a read-only libguestfs appliance. Backups contain credentials and omit
+RAM and running processes.
+
+A disposable Framework trial used a networkless KVM domain with AppArmor
+and DAC labels. QEMU had access to temporary staging and no access to the
+owner-only history directory. Cancelling a live job left the previous file
+intact. Libvirt returned a completed image to root with mode 0600. A second
+job reused a test-owned target so the unprivileged test account could check
+its structure and read back a known 32 MiB pattern after moving it. The trial
+used a synthetic disk without a guest OS. Tests simulate disk exhaustion and
+freeze failures. Verify actual guest freeze and thaw during acceptance.

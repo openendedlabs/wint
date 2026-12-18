@@ -11,7 +11,7 @@
     path: /var/lib/agent-vm/installed
   register: installed
 
-- name: Leave completed installations to Wint
+- name: Leave completed installations to the agent
   ansible.builtin.assert:
     that: not installed.stat.exists
     fail_msg: Installation already completed. Use activate.yaml or maintain-host.yaml.
@@ -58,7 +58,7 @@
     groups: [sudo, plugdev]
     append: true
 
-- name: Grant Wint local sudo without an SSH key
+- name: Grant the agent local sudo without an SSH key
   ansible.builtin.copy:
     content: "{{ deployment.unix_user }} ALL=(ALL) NOPASSWD:ALL\n"
     dest: /etc/sudoers.d/90-agent-vm
@@ -176,7 +176,7 @@
       become: false
       ansible.builtin.command:
         argv: [git, -C, "{{ source_root }}", archive, -o, "{{ archive.path }}", "{{ installation_commit }}:runtime"]
-    - name: Install runtime for Wint
+    - name: Install runtime for the agent
       ansible.builtin.unarchive:
         src: "{{ archive.path }}"
         dest: "{{ guest_source }}"

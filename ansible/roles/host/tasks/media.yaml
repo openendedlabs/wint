@@ -1,0 +1,57 @@
+- name: Prepare the working disk from signed Ubuntu media
+  when: working_disk not in current.files
+  block:
+    - name: Download the signed Canonical manifest for this exact release
+      ansible.builtin.get_url:
+        url: "{{ settings.host.cloud_image_url | dirname }}/{{ item }}"
+        dest: "{{ install_dir }}/{{ item }}"
+        mode: '0600'
+        force: true
+      loop: [SHA256SUMS, SHA256SUMS.gpg]
+
+    - name: Verify the manifest using Ubuntu's cloud image keyring
+      ansible.builtin.command:
+        argv: [gpgv, --keyring, /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg, SHA256SUMS.gpg, SHA256SUMS]
+        chdir: "{{ install_dir }}"
+      changed_when: false
+
+    - name: Require the pinned digest for the exact amd64 image
+      ansible.builtin.command:
+        argv: [grep, -Fx, "{{ settings.host.cloud_image_sha256 }} *{{ settings.host.cloud_image_url | basename }}", SHA256SUMS]
+        chdir: "{{ install_dir }}"
+      changed_when: false
+
+    - name: Download verified Ubuntu 26.04 base image
+      ansible.builtin.get_url:
+        url: "{{ settings.host.cloud_image_url }}"
+        checksum: "sha256:{{ settings.host.cloud_image_sha256 }}"
+        dest: "{{ install_dir }}/base.img"
+        mode: '0600'
+
+    - name: Create independent disk once, with no backing-file dependency
+      ansible.builtin.command:
+        argv: [qemu-img, convert, -O, qcow2, '{{ install_dir }}/base.img', '{{ install_dir }}/disk.qcow2']
+        creates: "{{ install_dir }}/disk.qcow2"
+
+- name: Build the NoCloud seed
+  when: settings.host.disk_dir + '/seed.iso' not in current.files
+  block:
+    - name: Render initial cloud-init only once
+      ansible.builtin.template:
+        src: user-data.j2
+        dest: "{{ install_dir }}/user-data"
+        mode: '0600'
+        force: false
+      no_log: true
+
+    - name: Write stable NoCloud instance identity
+      ansible.builtin.copy:
+        content: "instance-id: {{ settings.host.vm_name }}-v1\nlocal-hostname: {{ settings.host.vm_name }}\n"
+        dest: "{{ install_dir }}/meta-data"
+        mode: '0600'
+        force: false
+
+    - name: Create seed only once to preserve cloud-init instance identity
+      ansible.builtin.command:
+        argv: [cloud-localds, '{{ install_dir }}/seed.iso', '{{ install_dir }}/user-data', '{{ install_dir }}/meta-data']
+        creates: "{{ install_dir }}/seed.iso"

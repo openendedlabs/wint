@@ -1,18 +1,75 @@
-- name: Require explicit teardown scope and disk decision
-  ansible.builtin.assert:
-    that:
-      - teardown_scope | default('') in ['vm', 'all']
-      - disk_action | default('') in ['retain', 'delete']
-    fail_msg: Specify teardown_scope=vm|all and disk_action=retain|delete.
-
 - ansible.builtin.import_tasks: ownership.yaml
-  vars:
-    host_operation: teardown
 
-- name: Remove generated owner-side files while retaining the dedicated key pair
-  become: false
+- name: Finish if a previous reset removed every resource
+  ansible.builtin.meta: end_host
+  when: not record.stat.exists
+
+- name: Require clean shutdown before asking for confirmation
+  ansible.builtin.assert:
+    that: not current.active
+    fail_msg: Shut down the VM cleanly first. Saved RAM must be resumed before shutdown.
+
+- name: Confirm permanent deletion of the working disk
+  ansible.builtin.pause:
+    prompt: >-
+      Reset {{ settings.host.vm_name }} and permanently delete {{ working_disk }}
+      and all of the agent's current state on it? Type DELETE to confirm
+  register: confirmation
+  when: not ansible_check_mode
+
+- name: Stop before any changes unless explicitly confirmed
+  ansible.builtin.assert:
+    that: confirmation.user_input | default('') == 'DELETE'
+    fail_msg: Reset cancelled. No resources were changed.
+  when: not ansible_check_mode
+
+- name: Finish read-only inspection in check mode
+  ansible.builtin.meta: end_host
+  when: ansible_check_mode
+
+- ansible.builtin.import_tasks: inspect.yaml
+- ansible.builtin.assert:
+    that: not current.active
+    fail_msg: The VM started during confirmation.
+
+- name: Disable and stop installed backup timers
+  ansible.builtin.systemd_service:
+    name: "agent-vm-backup-{{ item }}.timer"
+    state: stopped
+    enabled: false
+  loop: "{{ backup_periods }}"
+  when: "'/etc/systemd/system/agent-vm-backup-' + item + '.timer' in current.files"
+
+- name: Stop running backup jobs before removing the VM
+  ansible.builtin.systemd_service:
+    name: "agent-vm-backup@{{ item }}.service"
+    state: stopped
+  loop: "{{ backup_periods }}"
+  when: "'/etc/systemd/system/agent-vm-backup@.service' in current.files"
+
+- name: Remove the phone event trigger
   ansible.builtin.file:
-    path: "{{ settings.host.ssh_private_key }}{{ item }}"
+    path: /etc/udev/rules.d/90-agent-vm-phone.rules
     state: absent
-  loop: [.config, .known_hosts]
-  when: teardown_scope == 'all' and not ansible_check_mode
+  when: "'/etc/udev/rules.d/90-agent-vm-phone.rules' in current.files"
+
+- name: Reload USB event rules even when retrying a partial removal
+  ansible.builtin.command: udevadm control --reload-rules
+  changed_when: false
+
+- name: Stop phone reconciliation
+  ansible.builtin.systemd_service:
+    name: agent-vm-phone-reattach.service
+    state: stopped
+  when: "'/etc/systemd/system/agent-vm-phone-reattach.service' in current.files"
+
+- ansible.builtin.import_tasks: remove.yaml
+
+- name: Reload service definitions
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Remove the ownership and installation record last
+  ansible.builtin.file:
+    path: "{{ ownership_file }}"
+    state: absent

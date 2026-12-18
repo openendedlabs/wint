@@ -6,70 +6,65 @@
     group: libvirt-qemu
     mode: '0710'
 
-- name: Download the signed Canonical manifest for this exact release
-  ansible.builtin.get_url:
-    url: "{{ settings.host.cloud_image_url | dirname }}/{{ item }}"
-    dest: "{{ settings.host.disk_dir }}/{{ item }}"
-    mode: '0600'
-    force: true
-  loop: [SHA256SUMS, SHA256SUMS.gpg]
+- name: Never replace a missing disk underneath an existing VM
+  ansible.builtin.assert:
+    that: not current.domain or working_disk in current.files
 
-- name: Verify the manifest using Ubuntu's cloud image keyring
-  ansible.builtin.command:
-    argv: [gpgv, --keyring, /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg, SHA256SUMS.gpg, SHA256SUMS]
-    chdir: "{{ settings.host.disk_dir }}"
-  changed_when: false
-
-- name: Require the pinned digest for the exact amd64 image
-  ansible.builtin.command:
-    argv: [grep, -Fx, "{{ settings.host.cloud_image_sha256 }} *{{ settings.host.cloud_image_url | basename }}", SHA256SUMS]
-    chdir: "{{ settings.host.disk_dir }}"
-  changed_when: false
-
-- name: Download verified Ubuntu 26.04 base image
-  ansible.builtin.get_url:
-    url: "{{ settings.host.cloud_image_url }}"
-    checksum: "sha256:{{ settings.host.cloud_image_sha256 }}"
-    dest: "{{ settings.host.disk_dir }}/base.img"
-    mode: '0600'
-
-- name: Create independent disk once, with no backing-file dependency
-  ansible.builtin.command:
-    argv: [qemu-img, convert, -O, qcow2, '{{ settings.host.disk_dir }}/base.img', '{{ settings.host.disk_dir }}/disk.qcow2']
-    creates: "{{ settings.host.disk_dir }}/disk.qcow2"
-
-- ansible.builtin.import_tasks: capacity.yaml
-  when: not plan.active
-
-- name: Grant QEMU access to its disk
+- name: Remove verified unfinished staging before rebuilding media
   ansible.builtin.file:
-    path: "{{ settings.host.disk_dir }}/disk.qcow2"
-    owner: libvirt-qemu
+    path: "{{ current.workspace }}"
+    state: absent
+  when: current.workspace is not none
+
+- name: Build new media in a private staging directory on the VM filesystem
+  when: working_disk not in current.files or settings.host.disk_dir + '/seed.iso' not in current.files
+  vars:
+    install_dir: "{{ settings.host.disk_dir }}/.install-{{ owned.ids.domain }}"
+  block:
+    - name: Create private installation workspace
+      ansible.builtin.file:
+        path: "{{ install_dir }}"
+        state: directory
+        mode: '0700'
+
+    - name: Identify the private workspace for interrupted resets
+      ansible.builtin.copy:
+        content: "{{ owned.ids.domain }}\n"
+        dest: "{{ install_dir }}/.owner"
+        mode: '0600'
+
+    - name: Prepare missing installation media
+      ansible.builtin.import_tasks: media.yaml
+
+    - name: Tag each new inode before publishing it
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -c
+          - "import os,sys; os.setxattr(sys.argv[1], 'user.agent-vm', sys.argv[2].encode())"
+          - "{{ install_dir }}/{{ item }}"
+          - "{{ owned.ids.domain }}:{{ item }}"
+      loop: [disk.qcow2, seed.iso]
+      when: settings.host.disk_dir + '/' + item not in current.files
+
+    - name: Publish media without overwriting existing files
+      ansible.builtin.command:
+        argv: [mv, -nT, "{{ install_dir }}/{{ item }}", "{{ settings.host.disk_dir }}/{{ item }}"]
+      loop: [disk.qcow2, seed.iso]
+      when: settings.host.disk_dir + '/' + item not in current.files
+  always:
+    - name: Discard temporary installation material
+      ansible.builtin.file:
+        path: "{{ install_dir }}"
+        state: absent
+
+- ansible.builtin.import_tasks: inspect.yaml
+- ansible.builtin.import_tasks: capacity.yaml
+
+- name: Grant QEMU access to the disk and read-only NoCloud seed
+  ansible.builtin.file:
+    path: "{{ settings.host.disk_dir }}/{{ item }}"
+    owner: "{{ qemu_user }}"
     group: kvm
     mode: '0600'
-
-- name: Render initial cloud-init only once
-  ansible.builtin.template:
-    src: user-data.j2
-    dest: "{{ settings.host.disk_dir }}/user-data"
-    mode: '0600'
-    force: false
-  no_log: true
-
-- name: Write stable NoCloud instance identity
-  ansible.builtin.copy:
-    content: "instance-id: {{ settings.host.vm_name }}-v1\nlocal-hostname: {{ settings.host.vm_name }}\n"
-    dest: "{{ settings.host.disk_dir }}/meta-data"
-    mode: '0600'
-    force: false
-
-- name: Create seed only once to preserve cloud-init instance identity
-  ansible.builtin.command:
-    argv: [cloud-localds, '{{ settings.host.disk_dir }}/seed.iso', '{{ settings.host.disk_dir }}/user-data', '{{ settings.host.disk_dir }}/meta-data']
-    creates: "{{ settings.host.disk_dir }}/seed.iso"
-
-- name: Grant QEMU read access to NoCloud
-  ansible.builtin.file:
-    path: "{{ settings.host.disk_dir }}/seed.iso"
-    owner: libvirt-qemu
-    mode: '0600'
+  loop: [disk.qcow2, seed.iso]

@@ -17,5 +17,5 @@
   become: true
   tasks:
     - ansible.builtin.import_role:
-        name: wint
+        name: agent
         tasks_from: activate

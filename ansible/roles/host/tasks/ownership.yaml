@@ -1,17 +1,28 @@
-- name: Verify resource ownership, power state and restart requirements
-  ansible.builtin.command:
-    argv: [/usr/bin/python3, -c, "{{ lookup('ansible.builtin.file', role_path + '/files/lifecycle.py') }}"]
-    expand_argument_vars: false
-    stdin: >-
-      {{ {'mode': host_operation, 'host': settings.host, 'network': settings.network,
-          'scope': teardown_scope | default(''), 'choice': disk_action | default(''),
-          'templates': lookup('ansible.builtin.file', role_path + '/templates/domain.xml.j2',
-                               role_path + '/templates/network.xml.j2') | hash('sha256')} | to_json }}
-  register: ownership
-  when: not ansible_check_mode
-  changed_when: host_operation in ['record', 'installed', 'teardown']
+- name: Locate the private ownership record
+  ansible.builtin.stat:
+    path: "{{ ownership_file }}"
+    get_checksum: false
+  register: record
 
-- name: Use only project-owned UUIDs and the checked power state
+- name: Require a regular root-owned deployment record
+  ansible.builtin.assert:
+    that: record.stat.isreg and record.stat.uid == 0 and record.stat.mode == '0600'
+  when: record.stat.exists
+
+- name: Read recorded identities
+  ansible.builtin.slurp:
+    src: "{{ ownership_file }}"
+  register: saved
+  when: record.stat.exists
+
+- name: Load only existing ownership data
   ansible.builtin.set_fact:
-    plan: "{{ ownership.stdout | from_json }}"
-  when: not ansible_check_mode
+    owned: "{{ (saved.content | b64decode | from_json) if record.stat.exists else {} }}"
+
+- name: Match the configured VM, network and private paths
+  ansible.builtin.assert:
+    that: owned.identity == deployment_identity
+    fail_msg: Deployment identities differ from the host record.
+  when: record.stat.exists
+
+- ansible.builtin.import_tasks: inspect.yaml

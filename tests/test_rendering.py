@@ -3,6 +3,7 @@ import xml.etree.ElementTree as ET
 import pytest
 import yaml
 from jinja2 import Environment, StrictUndefined
+import deployment
 from deployment import IDENTITY, identity, validate, protected
 from dsh.compose import compose, Loader
 from conftest import ROOT
@@ -24,16 +25,40 @@ def test_required_parameters(settings):
             with pytest.raises(ValueError, match="Required"):
                 render("system", broken)
     validate(settings)
-    settings["host"]["disk_dir"] = str(ROOT / "images")
+
+
+def test_synchronized_storage_rejected(settings):
+    settings["host"]["disk_dir"] = "/srv/Dropbox/images"
     with pytest.raises(ValueError, match="synchronized"):
         validate(settings)
+
+
+def test_checkout_storage_rejected_outside_sync_roots(settings, monkeypatch):
+    monkeypatch.setattr(deployment, "__file__", "/srv/checkout/ansible/deployment.py")
+    settings["host"]["disk_dir"] = "/srv/checkout/images"
+    with pytest.raises(ValueError, match="source checkout"):
+        validate(settings)
+
+
+def test_distinct_display_login_and_session(settings):
+    assert "Name: River Finch" in render("system", settings)
+    assert "Hi Riv," in render("welcome", settings)
+    assert 'session named "observatory"' in render("welcome", settings)
+    role = ROOT / "ansible/roles/agent"
+    defaults = yaml.safe_load((role / "defaults/main.yaml").read_text())
+    context = dict(settings)
+    for key in ["guest_home", "guest_config", "guest_source"]:
+        context[key] = Environment(undefined=StrictUndefined).from_string(defaults[key]).render(**context)
+    assert context["guest_home"] == "/home/river"
+    assert context["guest_config"] == "/home/river/.config/observatory"
+    assert context["guest_source"] == "/home/river/agent-vm/runtime"
 
 
 def test_approved_system_and_welcome(settings):
     welcome = render("welcome", settings)
     for required in (
         "https://github.com/example/vm/tree/" + "1" * 40,
-        "~/.config/river/bitwarden-master-password",
+        "~/.config/observatory/bitwarden-master-password",
         "delivery.sqlite3",
         "Standard",
         "attachments",
@@ -45,7 +70,7 @@ def test_approved_system_and_welcome(settings):
     original = ROOT.parent / "spec/prompt.md"
     if private.exists() and original.exists():
         current = yaml.safe_load(private.read_text())
-        current["deployment"] = {**settings["deployment"], **current["deployment"]}
+        current["deployment"]["repository_url"] = settings["deployment"]["repository_url"]
         assert render("system", current) == original.read_text(), "Approved system prompt changed"
 
 

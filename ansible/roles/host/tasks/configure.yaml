@@ -25,9 +25,9 @@
 
 - name: Preserve the assigned filter, network and VM UUIDs
   ansible.builtin.set_fact:
-    libvirt_filter_uuid: "{{ plan.ids.filter }}"
-    libvirt_network_uuid: "{{ plan.ids.network }}"
-    libvirt_domain_uuid: "{{ plan.ids.domain }}"
+    libvirt_filter_uuid: "{{ owned.ids.filter }}"
+    libvirt_network_uuid: "{{ owned.ids.network }}"
+    libvirt_domain_uuid: "{{ owned.ids.domain }}"
 
 - name: Apply authoritative filter through libvirt lifecycle
   ansible.builtin.command:
@@ -39,17 +39,17 @@
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', net-define, /dev/stdin]
     stdin: "{{ lookup('ansible.builtin.template', 'network.xml.j2') }}"
-  changed_when: true
+  when: not current.network or current.network_changed
 
 - name: Restart the dedicated network only for offline topology changes
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', net-destroy, "{{ settings.network.name }}"]
-  when: plan.network_active and ('network' in plan.changes or 'templates' in plan.changes)
+  when: current.network_active and current.network_changed
 
 - name: Start NAT network
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', net-start, "{{ settings.network.name }}"]
-  when: not plan.network_active or 'network' in plan.changes or 'templates' in plan.changes
+  when: not current.network_active or current.network_changed
 
 - name: Enable network autostart
   ansible.builtin.command:
@@ -59,6 +59,7 @@
   ansible.builtin.command:
     argv: [virsh, -c, 'qemu:///system', define, /dev/stdin]
     stdin: "{{ lookup('ansible.builtin.template', 'domain.xml.j2') }}"
+  when: not current.active
 
 - name: Disable VM autostart
   ansible.builtin.command:
@@ -75,14 +76,16 @@
 
     - name: Install phone discovery and reattachment helpers
       ansible.builtin.copy:
-        src: "{{ source_root }}/host/{{ item }}"
+        content: |
+          #!/usr/bin/python3
+          {{ lookup('ansible.builtin.file', source_root + '/host/' + item) | regex_replace('^#!.*', '# agent-vm ' ~ owned.ids.domain) }}
         dest: "/usr/local/lib/agent-vm/phone/{{ item }}"
         mode: '0700'
       loop: [discover.py, reattach-phone.py]
 
     - name: Record the sole authorized USB identity
       ansible.builtin.copy:
-        content: "{{ {'vm_name': settings.host.vm_name, 'vm_uuid': plan.ids.domain, 'usb_serial': settings.phone.usb_serial} | combine({'vendor': phone_device.vendor, 'product': phone_device.product} if phone_device else {}) | to_nice_json }}"
+        content: "{{ {'vm_name': settings.host.vm_name, 'vm_uuid': owned.ids.domain, 'usb_serial': settings.phone.usb_serial} | combine({'vendor': phone_device.vendor, 'product': phone_device.product} if phone_device else {}) | to_nice_json }}"
         dest: /etc/agent-vm/phone.json
         mode: '0600'
 
@@ -113,7 +116,9 @@
 
 - name: Install shared backup script
   ansible.builtin.copy:
-    src: "{{ source_root }}/host/backup.py"
+    content: |
+      #!/usr/bin/python3
+      {{ lookup('ansible.builtin.file', source_root + '/host/backup.py') | regex_replace('^#!.*', '# agent-vm ' ~ owned.ids.domain) }}
     dest: /usr/local/sbin/agent-vm-backup
     mode: '0700'
 
@@ -125,7 +130,7 @@
 
 - name: Configure backups
   ansible.builtin.copy:
-    content: "{{ {'vm_name': settings.host.vm_name, 'vm_uuid': plan.ids.domain, 'destination': settings.backup.destination, 'qemu_user': qemu_user} | to_nice_json }}"
+    content: "{{ {'vm_name': settings.host.vm_name, 'vm_uuid': owned.ids.domain, 'destination': settings.backup.destination, 'qemu_user': qemu_user} | to_nice_json }}"
     dest: /etc/agent-vm/backup.json
     mode: '0600'
 
@@ -140,7 +145,7 @@
     src: backup.timer.j2
     dest: "/etc/systemd/system/agent-vm-backup-{{ item }}.timer"
     mode: '0644'
-  loop: [daily, weekly, monthly]
+  loop: "{{ backup_periods }}"
   register: timers
 
 - name: Enable three independent schedules
@@ -149,8 +154,4 @@
     enabled: true
     state: "{{ 'restarted' if timers.changed else 'started' }}"
     daemon_reload: true
-  loop: [daily, weekly, monthly]
-
-- ansible.builtin.import_tasks: ownership.yaml
-  vars:
-    host_operation: record
+  loop: "{{ backup_periods }}"

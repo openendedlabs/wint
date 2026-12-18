@@ -28,8 +28,7 @@
     state: started
 
 - ansible.builtin.import_tasks: ownership.yaml
-  vars:
-    host_operation: provision
+- ansible.builtin.import_tasks: reserve.yaml
 - ansible.builtin.import_tasks: ssh.yaml
 - ansible.builtin.import_tasks: disk.yaml
 - ansible.builtin.import_tasks: configure.yaml

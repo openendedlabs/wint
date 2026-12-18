@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Full disk copies only; never snapshots, backing chains, RAM or VM startup.
 
-The QEMU-writable temporary image lives beside the VM disk. Completed copies
-are imported into a root-private destination, verified, fsynced, then exchanged
+The single live image stays outside private history until QEMU releases it.
+On the same filesystem it is moved into staging, checked, fsynced, then exchanged
 atomically using Linux renameat2. Failure cannot remove the prior schedule.
 Only our disk topology (one qcow2 disk, BIOS, one read-only NoCloud seed) is
 accepted; silent omission of an added disk/NVRAM is unacceptable.
@@ -10,6 +10,7 @@ accepted; silent omission of an added disk/NVRAM is unacceptable.
 
 import argparse
 import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -17,6 +18,7 @@ import os
 import pwd
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -25,6 +27,7 @@ from pathlib import Path
 
 
 SCHEDULES = ("daily", "weekly", "monthly")
+CONTENTS = {"domain.xml", "network.xml", "filter.xml", "disk.qcow2", "seed.iso"}
 
 
 def command(*args):
@@ -39,17 +42,33 @@ def digest(path):
     return h.hexdigest()
 
 
-def verify(directory):
+def check_disk(directory, expected_size):
     info = json.loads(command("qemu-img", "info", "--output=json", str(directory / "disk.qcow2")))
-    if info.get("backing-filename") or info["format"] != "qcow2":
+    external_data = info.get("format-specific", {}).get("data", {}).get("data-file")
+    if info.get("backing-filename") or external_data or info["format"] != "qcow2":
         raise RuntimeError("Backup is not self-contained qcow2")
     command("qemu-img", "check", str(directory / "disk.qcow2"))
-    manifest = json.loads((directory / "manifest.json").read_text())
-    if info["virtual-size"] != manifest["virtual_size"]:
+    if info["virtual-size"] != expected_size:
         raise RuntimeError("Backup disk size mismatch")
-    for name, expected in manifest["sha256"].items():
-        if digest(directory / name) != expected:
+
+
+def seal(stage, size):
+    check_disk(stage, size)
+    checksums = {name: digest(stage / name) for name in sorted(CONTENTS)}
+    manifest = {"virtual_size": size, "sha256": checksums}
+    (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def verify(directory):
+    """Re-read stored hashes only when opening a retained backup."""
+    manifest = json.loads((directory / "manifest.json").read_text())
+    checksums = manifest["sha256"]
+    if checksums.keys() != CONTENTS:
+        raise RuntimeError("Incomplete or unexpected backup manifest")
+    for name, expected in checksums.items():
+        if (directory / name).is_symlink() or digest(directory / name) != expected:
             raise RuntimeError("Backup checksum mismatch")
+    check_disk(directory, manifest["virtual_size"])
 
 
 def publish(stage, target):
@@ -62,7 +81,6 @@ def publish(stage, target):
         libc = ctypes.CDLL(None, use_errno=True)
         if libc.renameat2(-100, os.fsencode(stage), -100, os.fsencode(target), 2) != 0:
             raise OSError(ctypes.get_errno(), "Atomic backup exchange failed")
-        shutil.rmtree(stage)
     else:
         os.rename(stage, target)
     fd = os.open(target.parent, os.O_DIRECTORY)
@@ -70,6 +88,25 @@ def publish(stage, target):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def collect_live_image(image, stage):
+    """Revoke write access before checking or moving anything from the temporary directory."""
+    os.chown(image.parent, 0, 0)
+    os.chmod(image.parent, 0o700)
+    info = image.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise RuntimeError("Unexpected live backup file")
+    os.chown(image, 0, 0)
+    os.chmod(image, 0o600)
+    destination = stage / "disk.qcow2"
+    try:
+        image.rename(destination)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        # A separate volume has no verified QEMU-writable staging area.
+        command("qemu-img", "convert", "-O", "qcow2", str(image), str(destination))
 
 
 def copy_vm(conn, config, stage, clock=time.monotonic, sleep=time.sleep):
@@ -94,10 +131,10 @@ def copy_vm(conn, config, stage, clock=time.monotonic, sleep=time.sleep):
     (stage / "network.xml").write_text(conn.networkLookupByName(nic).XMLDesc(0))
     policy = root.find("./devices/interface/filterref").attrib["filter"]
     (stage / "filter.xml").write_text(conn.nwfilterLookupByName(policy).XMLDesc(0))
-    for cd in root.findall("./devices/disk[@device='cdrom']"):
-        seed = cd.find("source")
-        if seed is not None:
-            shutil.copyfile(seed.attrib["file"], stage / "seed.iso")
+    media = root.findall("./devices/disk[@device='cdrom']")
+    if len(media) != 1 or media[0].find("readonly") is None or media[0].find("source") is None:
+        raise RuntimeError("Expected one read-only NoCloud seed")
+    shutil.copyfile(media[0].find("source").attrib["file"], stage / "seed.iso")
     if domain.isActive():
         # QEMU needs its own temporary directory. Never grant it traversal into
         # the retained backup tree, which contains all guest credentials.
@@ -129,7 +166,8 @@ def copy_vm(conn, config, stage, clock=time.monotonic, sleep=time.sleep):
                 stats = domain.jobStats(libvirt.VIR_DOMAIN_JOB_STATS_COMPLETED)
                 if stats.get("type") != libvirt.VIR_DOMAIN_JOB_COMPLETED:
                     raise RuntimeError("Live backup did not complete successfully")
-                command("qemu-img", "convert", "-O", "qcow2", str(image), str(stage / "disk.qcow2"))
+                begun = False
+                collect_live_image(image, stage)
             except BaseException:
                 if begun:
                     try:
@@ -144,16 +182,14 @@ def copy_vm(conn, config, stage, clock=time.monotonic, sleep=time.sleep):
         command("qemu-img", "convert", "-O", "qcow2", str(source), str(stage / "disk.qcow2"))
         if domain.isActive():
             raise RuntimeError("VM started during stopped backup; discard copy")
-    files = [p for p in stage.iterdir() if p.is_file()]
-    manifest = {"virtual_size": size, "sha256": {p.name: digest(p) for p in files}}
-    (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    return size
 
 
 def backup(config, schedule, connect=None):
     os.umask(0o077)
     root = Path(config["destination"])
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if root.is_symlink() or root.stat().st_mode & 0o077:
+    if root.is_symlink() or root.stat().st_uid != os.geteuid() or root.stat().st_mode & 0o077:
         raise RuntimeError("Backup destination must be owner-only")
     if schedule not in SCHEDULES:
         raise ValueError("Unknown schedule")
@@ -170,10 +206,10 @@ def backup(config, schedule, connect=None):
                 connect = libvirt.open
             conn = connect("qemu:///system")
             try:
-                copy_vm(conn, config, stage)
+                size = copy_vm(conn, config, stage)
             finally:
                 conn.close()
-            verify(stage)
+            seal(stage, size)
             for path in stage.iterdir():
                 os.chmod(path, 0o600)
                 with path.open("rb") as f:
