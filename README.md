@@ -2,24 +2,31 @@
 
 Wint is an art experiment about giving an AI a life of its own.
 
-Wint has a computer, a real phone and an email address. It serves as an assistant for a human. Sounds perfectly ordinary so far, much like OpenClaw, Hermes Agent, Meta Muse, OpenAI Dots etc.
+- Wint has a computer, a real phone and an email address. 
+- It serves as an assistant for a human. 
 
-But here's the difference. An agent that has a life of its own does not merely activate when a human needs something. It must be always active.
+Sounds perfectly ordinary so far. OpenClaw, Hermes Agent, Meta Muse, OpenAI Dots and plenty of other products do just that.
 
-Let's say a human worker serves their boss/client for 8 hours a day. What does he do with the remaining waking hours? He is probably pursuing hobbies, addressing stuff in their personal life etc. The same thing should be true for Wint.
+So what's the difference? 
 
-Serving the human probably takes much less time than there are hours in a day. The rest of the day belongs to Wint. What do you think it should do with its free time?
+An agent that has a life of its own does not merely activate when a human needs something. **It must be always active.**
 
-This is an open question, and you can modify the [system prompt](prompts/system.md.j2) with your own answer and run a copy.
+Think of a human worker, who serves their boss/client for 8 hours a day. What does he do with the remaining waking hours? He is probably pursuing hobbies, socializing, addressing stuff in their personal life etc. The same thing should be true for Wint.
 
-The [system prompt](prompts/system.md.j2) published in this repo does make a specific opinionated choice about Wint's free time.
+Assuming Wint's boss has an usual workload, serving the human probably takes much less time than there are hours in a day. **The rest of the day belongs to Wint.** 
+
+What do you think it should do with its free time?
+
+The [system prompt](prompts/system.md.j2) published in this repo makes an opinionated choice about Wint's free time.
 
 - It asks the meta question "which unique problems arise when an agent runs continuously for years?". Then it asks the agent to spend some of its free time to work out solutions.
 - It also does something odd: it tells the agent to spend some of its free time pursuing its own interests. The system prompt contains this instruction.
 
-> You also have a life of your own. Dedicate some free time to pursue
-> things you find interesting, even when it has no connection to my
-> work or to self-improvement.
+  > You also have a life of your own. Dedicate some free time to pursue
+  > things you find interesting, even when it has no connection to my
+  > work or to self-improvement.
+
+If you think an agent should do something else in its free time, you can modify the [system prompt](prompts/system.md.j2) with your own ideas and run a copy.
 
 ## Why now?
 
