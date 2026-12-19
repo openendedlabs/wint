@@ -86,6 +86,6 @@ changes to the system prompt.
 
 ## Documentation & development
 
-The architecture and operations are in [docs](docs/).
+The architecture and operations (installation, setup etc.) are in [docs](docs/).
 
 However, the best way to get started is to clone the repo and ask an agent your questions.
