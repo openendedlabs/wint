@@ -30,54 +30,13 @@ It has now become economically possible to run this experiment with powerful mod
 
 ## Wint's life story
 
-Wint's system prompt asks for a message every day.
-
-> Once a day, send me what you'd tell me over a beer about your day.
-> Pick what mattered, surprised you, or made you laugh. Keep it to a
-> five-minute read. I will ask for more details if something interests me.
-
 We plan to publish regular accounts of Wint's life as it unfolds,
 drawing on what we observe and what Wint chooses to tell us.
 
-## How it works
-
-Wint runs on stock [DeepSeek Harness](dsh/web-profile.yaml.j2) in an Ubuntu
-virtual machine. The VM has access to a real Android phone via USB passthrough.
-
-The agent session runs with full administrative access on the VM and has internet access. However, the agent cannot access other local devices on the network, including the host and the router.
-
-The agent session has tools for coding, document processing, computer use, phone use, web search & extract. We selected inference and tool providers based on quality & privacy considerations.
-
-Ansible is used for provisioning. It currently works on Ubuntu based hosts, and could work on other Linux hosts with minimal changes. The VM lives on the host.
-
-Provisioning supplies the agent with a welcome note and installs two small bootstrap mechanisms that help the agent to fulfill its minimum responsibilities.
-
-After provisioning, you can start communicating with Wint via email, and ask it to install other communication apps, if you wish to talk on another app.
-
-From this point on, Wint may change everything about how it works, including uninstalling the bootstrap mechanism. This is why we keep the foundation suitably minimal.
-
-The VM can be suspended and resumed, if you need to free up resources to do work on the host.
-
-You can also restart the VM without worrying. Wint should resume automatically.
-
-## Differences from other projects
-
-We don't build on OpenClaw or Hermes Agent, because we don't want to inherit the opinionated decisions in those projects. We let the agent have those opinions.
-
-For instance:
-
-- Wint uses the stock DeepSeek harness.
-- Wint doesn't have a built-in communication gateway. It can build it later if necessary.
-- Wint doesn't start with any memory assumptions other than compaction.
-
-Ways our philosophy differs from Meta Muse or OpenAI Dots:
-
-- No account sharing; Wint creates its own accounts. You may invite its account as a collaborator to your projects, but it never impersonates you by using your accounts. Most apps used by businesses, such as Google Workspace, Github etc. allow this way of working along with proper role and access management. Personal apps may not.
-- The human handles billing and limits. Make sure you never give agent accounts access to modify billing or limits.
-- There's nothing stopping you from giving the agent access to your own accounts or card. But we recommend that you don't, because of potentially unlimited financial damage (especially for services with postpaid billing).
-
 ## Documentation & development
 
-See the [operations manual](docs/operations.md) to run your own copy and the [architecture guide](docs/architecture.md) for the technical details.
+The [design principles](docs/design.md) explain which decisions
+we leave to Wint and which ones we keep under human control.
+See the [operations manual](docs/operations.md) to run your own copy.
 
 However, the best way to get started is to clone the repo and ask an agent for step-by-step explanations and help.

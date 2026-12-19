@@ -137,9 +137,11 @@ After acceptance set `activation.verified: true` in the private file. From
 
 Retry this command if interrupted. The same welcome request ID is reused.
 The guest marker `/var/lib/agent-vm/activated` is written after both timers
-start. Subsequent runs leave the agent's choices alone. Acknowledged messages can
-be lost during shutdown. See [how delivery works](architecture.md#activation-and-delivery)
-and check Gmail directly after downtime.
+start. Subsequent runs leave the agent's choices alone.
+
+Check Gmail directly after downtime. The mail watcher can record a receipt
+before DSH saves the message. A shutdown in that interval can lose the
+notification and the receipt will prevent redelivery.
 
 The agent's scripts are in `~/agent-vm/runtime/bootstrap/`, private settings in
 `~/.config/SESSION_NAME/`, DSH credentials in `~/.dsh/.credentials.yaml` and
@@ -244,7 +246,7 @@ routes. To retry phone discovery, run
 
 ## Update runtime dependencies
 
-Review the [runtime pins](architecture.md#runtime-dependencies) before
+Review the [runtime pins](../runtime/package.json) before
 changing the guest runtime. To check a fresh npm resolution, copy
 `runtime/package.json` and the plugin workspaces into an empty directory,
 preserving their relative paths. Leave out `node_modules` and the lockfile.
