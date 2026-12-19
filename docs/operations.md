@@ -107,9 +107,10 @@ Before activation, check the following.
    login and read the private password file directly with the CLI. Keep
    verification challenges in that terminal. Avoid printing secrets.
 4. Exercise each backup schedule twice and check failure preserves its previous
-   copy. Verify a live backup thaws the guest, a stopped backup leaves it off
-   and read-only inspection can see the saved workspace. Check the backup
-   directory is owner-only. Test host maintenance in both power states.
+   copy. Verify a live backup freezes and thaws the guest filesystem and a
+   stopped backup leaves the VM off. Check that read-only inspection shows
+   the saved workspace and the backup directory is owner-only. Test host
+   maintenance in both power states.
 5. Remove test sessions and check that the designated session name is free or
    already refers to the intended Standard session.
 
@@ -137,7 +138,7 @@ After acceptance set `activation.verified: true` in the private file. From
 Retry this command if interrupted. The same welcome request ID is reused.
 The guest marker `/var/lib/agent-vm/activated` is written after both timers
 start. Subsequent runs leave the agent's choices alone. Acknowledged messages can
-be lost during shutdown. See [delivery observations](architecture.md#activation-and-delivery)
+be lost during shutdown. See [how delivery works](architecture.md#activation-and-delivery)
 and check Gmail directly after downtime.
 
 The agent's scripts are in `~/agent-vm/runtime/bootstrap/`, private settings in
@@ -240,6 +241,31 @@ then check partition and filesystem sizes inside the guest after boot. Expand
 them as needed. Shrinking is refused. Recheck connectivity after changing
 routes. To retry phone discovery, run
 `sudo systemctl start agent-vm-phone-reattach.service`.
+
+## Update runtime dependencies
+
+Review the [runtime pins](architecture.md#runtime-dependencies) before
+changing the guest runtime. To check a fresh npm resolution, copy
+`runtime/package.json` and the plugin workspaces into an empty directory,
+preserving their relative paths. Leave out `node_modules` and the lockfile.
+Run these commands in the copy.
+
+```sh
+npm install --package-lock-only --ignore-scripts
+npm ci --ignore-scripts
+```
+
+Compare resolved versions and integrity hashes with the committed lockfile,
+allowing for npm hoisting. Check native addon compatibility on the target
+platform. Run the [DSH integration tests](../README.md#development) on the
+target Node.js release before removing compatibility pins. Check archive
+round trips, the Bitwarden CLI and MCP tools, especially across major
+versions of tar. Review the [Brave fork](../runtime/plugins/brave-search/REVIEW.md)
+when changing its code or credentials API.
+
+Keep the controller and guest Python locks independent. Run `uv lock` from
+the corresponding project directory. The guest uses both the extraction
+and office dependency groups.
 
 ## Back up and inspect offline
 

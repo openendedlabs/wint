@@ -97,5 +97,5 @@ DSH_INTEGRATION=1 uv run pytest -qs tests/test_dsh_integration.py
 
 The DSH tests run unmodified upstream code against a local scripted Messages
 endpoint. They use synthetic inputs and credentials. See
-[dependency maintenance](docs/dependencies.md) for override rationale and
+[runtime dependencies](docs/architecture.md#runtime-dependencies) for override rationale and
 [operations](docs/operations.md) for physical acceptance and separate activation.

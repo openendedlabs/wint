@@ -78,11 +78,27 @@ uses a 1,040,000-token context, a 65,536-token output cap and high reasoning by
 default. Review these settings when changing the model ID. DSH keeps history
 locally and sends relevant history and inline images through
 [Messages](https://docs.fireworks.ai/tools-sdks/anthropic-compatibility.md).
-Message threads are disabled. The integration test checks the request path,
-streaming, tool result, image encoding, history replay and compaction.
+Message threads are disabled.
 [Fireworks' retention policy](https://fireworks.ai/blog/what-zero-data-retention-means-at-fireworks)
 allows account-specific prefix hashes and key-value caches for up to 24 hours
 and retains operational metadata. Separate uploads would need their own review.
+
+### Runtime dependencies
+
+The guest uses Node.js 24.22.3 and unmodified DSH 0.2.3-alpha.4 at
+[upstream commit da0d984](https://github.com/deepseek-ai/deepseek-harness/tree/da0d9842537f4ce472691d53ad9467eaa5a0b0a8).
+The [npm lockfile](../runtime/package-lock.json) records resolved versions
+and integrity hashes. The [runtime manifest](../runtime/package.json)
+pins dependencies for three reasons.
+
+- Cordis, its four plugin peers, Schemastery and CosmOKit need matching
+  alpha.3 releases. Their version ranges can admit mismatched prereleases.
+- The system native addon and its platform binaries stay together at 0.1.2.
+- Security overrides pin multer 2.5.0, node-forge 1.4.4, tar 8.1.7,
+  tmp 0.2.7, the MCP client and server 2.5.0, and fflate 0.8.4.
+
+See [updating runtime dependencies](operations.md#update-runtime-dependencies)
+for the checks to run when changing these pins.
 
 ## Activation and delivery
 
@@ -104,13 +120,10 @@ sender mismatches and undecodable messages without issuing receipts, logging
 only the Gmail message ID and error class for malformed mail. The originals
 remain in Gmail.
 
-In synthetic Node 24.22.3 tests on unmodified DSH 0.2.3-alpha.4, a welcome
-reached inference once. With the stream held open, two sends of the same
-steering ID produced one queued item. After SIGTERM the email produced no
-user message, even after retrying that ID. After an immediate SIGKILL the email
-was absent on restart and a same-ID retry produced one message in the observed
-run. Timing affects persistence. A watcher that already committed acceptance
-will skip the message. Check Gmail itself after interruptions.
+DSH uses request IDs to suppress duplicates within a session. An interruption
+can leave a receipt for a message that never reached the model. The email
+watcher skips messages with receipts, so Gmail remains the source of truth
+after downtime.
 
 ## Recovery
 
@@ -124,13 +137,5 @@ copies. The program checks disk structure, independence and capacity, hashes
 each file once, flushes the files and directory, then publishes atomically.
 Inspection takes the same lock, verifies the stored hashes and opens the disk
 in a read-only libguestfs appliance. Backups contain credentials and omit
-RAM and running processes.
-
-A backup trial used a disposable, networkless KVM domain with AppArmor
-and DAC labels. QEMU had access to temporary staging and no access to the
-owner-only history directory. Cancelling a live job left the previous file
-intact. Libvirt returned a completed image to root with mode 0600. A second
-job reused a test-owned target so the unprivileged test account could check
-its structure and read back a known 32 MiB pattern after moving it. The trial
-used a synthetic disk without a guest OS. Tests simulate disk exhaustion and
-freeze failures. Verify actual guest freeze and thaw during acceptance.
+RAM and running processes. The previous backup stays in place until its
+replacement passes verification.
