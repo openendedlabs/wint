@@ -37,18 +37,21 @@ def disposable(settings, tmp_path):
     tasks = role / "tasks"
     # No host services, devices or network activation. Keep real definition,
     # verification, media publication, confirmation checks and removal tasks.
-    definitions = {
-        "Apply authoritative filter through libvirt lifecycle",
-        "Define isolated NAT network",
-        "Define VM without persistent USB passthrough",
-    }
     configure = tasks / "configure.yaml"
-    selected = [task for task in yaml.safe_load(configure.read_text()) if task.get("name") in definitions]
+    config_tasks = yaml.safe_load(configure.read_text())
+    definitions = [
+        ["virsh", "-c", "qemu:///system", action, "/dev/stdin"]
+        for action in ("nwfilter-define", "net-define", "define")
+    ]
+    selected = [
+        task
+        for task in config_tasks
+        if isinstance(command := task.get("ansible.builtin.command"), dict)
+        and command.get("argv") in definitions
+    ]
     assert len(selected) == len(definitions)
     helper = next(
-        t
-        for t in yaml.safe_load(configure.read_text())
-        if t.get("name") == "Install the host programs with their deployment identity"
+        t for t in config_tasks if t.get("ansible.builtin.copy", {}).get("dest") == "{{ item.dest }}"
     )
     helpers = {"backup.py": "backup-helper", "power.py": "power-helper"}
     helper["loop"] = [
@@ -58,7 +61,7 @@ def disposable(settings, tmp_path):
     ]
     phone = next(
         task
-        for task in yaml.safe_load(configure.read_text())
+        for task in config_tasks
         if task.get("ansible.builtin.copy", {}).get("dest") == "/etc/agent-vm/phone.json"
     )
     phone["ansible.builtin.copy"]["dest"] = str(tmp_path / "etc/phone.json")

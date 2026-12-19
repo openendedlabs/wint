@@ -142,16 +142,19 @@ def running_dsh(tmp_path, settings):
         template.render(settings=settings, guest_source=str(ROOT / "runtime"), guest_config=str(tmp_path))
     )
     rows = overlay["patch"]
-    route = rows[1]["config"]["providers"]["fireworks"]
+    provider = next(row for row in rows if row.get("id") == "llm-pi-ai")
+    route = provider["config"]["providers"]["fireworks"]
     assert route["baseURL"] == "https://api.fireworks.ai/inference"
     route["baseURL"] = f"http://127.0.0.1:{server.server_port}/inference"
     # Run the composed Standard preset without physical desktop/phone dependencies.
-    rows.pop()  # phone MCP
-    rows[3]["insert"] = [
-        r
-        for r in rows[3]["insert"]
-        if r["id"] not in {"computer-use", "cua-driver", "browser-use", "brave-control"}
-    ]
+    mcp = next(row for row in rows if row.get("id") == "mcp-manager")
+    del mcp["config"]["servers"]["phone"]
+    if not mcp["config"]["servers"]:
+        rows.remove(mcp)
+    desktop = {"computer-use", "cua-driver", "browser-use", "brave-control"}
+    for row in rows:
+        if "insert" in row:
+            row["insert"] = [plugin for plugin in row["insert"] if plugin["id"] not in desktop]
     rows.append({"id": "session-title-llm", "disabled": True})
     standard = ROOT / "runtime/node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml"
     patch = compose(yaml.load(standard.read_text(), Loader=Loader), overlay, "Synthetic Standard persona")

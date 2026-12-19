@@ -116,10 +116,10 @@ def test_only_allowed_devices_and_filter_are_attached(live_settings):
         for d in devices
         if (d["bus"], d["device"]) == (int(address.get("bus")), int(address.get("device")))
     ] == [live_settings["phone"]["usb_serial"]]
-    info = subprocess.check_output(
-        ["virsh", "-c", "qemu:///system", "dominfo", name], text=True, env={**os.environ, "LC_ALL": "C"}
+    manual_start = subprocess.check_output(
+        ["virsh", "-c", "qemu:///system", "list", "--all", "--no-autostart", "--name"], text=True
     )
-    assert "Autostart:      disable" in info
+    assert name in manual_start.splitlines()
     # Kernel/ADB enumeration follows libvirt hotplug asynchronously.
     phone = guest(
         live_settings,

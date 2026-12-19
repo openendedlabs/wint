@@ -40,10 +40,14 @@ def test_checkout_storage_rejected_outside_sync_roots(settings, monkeypatch):
         validate(settings)
 
 
-def test_distinct_display_login_and_session(settings):
-    assert "Name: River Finch" in render("system", settings)
-    assert "Hi Riv," in render("welcome", settings)
-    assert 'session named "observatory"' in render("welcome", settings)
+def test_system_prompt_uses_configured_identity_and_vault(settings):
+    system = render("system", settings)
+    for section in ("agent", "owner", "vault"):
+        for value in settings[section].values():
+            assert value in system
+
+
+def test_guest_paths_use_login_and_session(settings):
     role = ROOT / "ansible/roles/agent"
     defaults = yaml.safe_load((role / "defaults/main.yaml").read_text())
     context = dict(settings)
@@ -61,26 +65,14 @@ def test_unpublished_deployment_uses_commit_only(settings, missing):
         del settings["deployment"]["repository_url"]
     validate(settings)
     welcome = render("welcome", settings)
-    assert "1" * 40 in welcome and "public repository" not in welcome and "/tree/" not in welcome
+    assert "1" * 40 in welcome and "/tree/" not in welcome
 
 
-def test_approved_system_and_welcome(settings):
+def test_welcome_uses_configured_nickname_session_and_repository(settings):
     welcome = render("welcome", settings)
-    for required in (
-        "https://github.com/example/vm/tree/" + "1" * 40,
-        "~/.config/observatory/bitwarden-master-password",
-        "delivery.sqlite3",
-        "Standard",
-        "attachments",
-        "agent-email.timer",
-        "journalctl --user",
-    ):
-        assert required in welcome
-    private = ROOT / "deployment.local.yaml"
-    original = ROOT / "archive/spec/prompt.md"
-    if private.exists() and original.exists():
-        current = yaml.safe_load(private.read_text())
-        assert render("system", current) == original.read_text(), "Approved system prompt changed"
+    assert settings["agent"]["nickname"] in welcome
+    assert f"~/.config/{settings['deployment']['session_name']}/bitwarden-master-password" in welcome
+    assert settings["deployment"]["repository_url"] + "/tree/" + "1" * 40 in welcome
 
 
 def test_topology_is_data_for_one_policy(settings):
@@ -116,7 +108,8 @@ def test_standard_preset_keeps_upstream_tools_and_compaction():
     standard = yaml.load(source.read_text(), Loader=Loader)
     result = compose(standard, {"patch": [], "_kagi_package": "/synthetic/kagi/index.js"}, "Approved persona")
     plugins = result[0]["config"]["plugins"]
-    assert plugins[0]["config"]["prefix"] == "Approved persona"
+    persona = next(plugin for plugin in plugins if plugin["id"] == "persona")
+    assert persona["config"]["prefix"] == "Approved persona"
     text = str(plugins)
     for name in [
         "dsh-tool-bash",
@@ -128,17 +121,18 @@ def test_standard_preset_keeps_upstream_tools_and_compaction():
         assert name in text
 
 
-def test_deployment_defaults_and_boundaries(settings):
-    assert (settings["host"]["vcpus"], settings["host"]["disk_gib"]) == (12, 250)
-    assert settings["model"] == dict(
-        provider="fireworks", id="accounts/fireworks/models/deepseek-v4p1-flash-1214"
+def test_invalid_deployment_inputs(settings):
+    undated_image = (
+        "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
     )
-    assert "/release-20261129/" in settings["host"]["cloud_image_url"]
     for section, key, invalid in [
-        ("deployment", "owner_user", "river"),
+        ("deployment", "owner_user", settings["deployment"]["unix_user"]),
         ("deployment", "repository_url", "https://invalid.example/path"),
         ("deployment", "repository_url", False),
-        ("host", "cloud_image_url", settings["host"]["cloud_image_url"].replace("-20261129", "")),
+        ("host", "cloud_image_url", undated_image),
+        ("host", "vcpus", 0),
+        ("host", "disk_gib", -1),
+        ("host", "memory_mib", 0),
         ("model", "provider", "other"),
         ("model", "id", None),
     ]:

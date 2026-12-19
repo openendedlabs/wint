@@ -20,8 +20,10 @@ def test_provision_retry(tmp_path, session):
     # Run only the real marker check. A temporary file stands in for guest setup.
     ansible = ROOT / "ansible"
     tasks = yaml.safe_load((ansible / "roles/agent/tasks/main.yaml").read_text())
-    check, retry = tasks[1:3]
-    assert check["ansible.builtin.stat"]["path"] == "/var/lib/agent-vm/installed"
+    check = next(
+        t for t in tasks if t.get("ansible.builtin.stat", {}).get("path") == "/var/lib/agent-vm/installed"
+    )
+    retry = next(t for t in tasks if "block" in t and t.get("when") == f"{check['register']}.stat.exists")
     check["ansible.builtin.stat"]["path"] = str(marker)
     sentinel = tmp_path / "setup-ran"
     role = tmp_path / "roles/agent/tasks"
@@ -30,14 +32,24 @@ def test_provision_retry(tmp_path, session):
         yaml.safe_dump([check, retry, {"ansible.builtin.copy": {"dest": str(sentinel), "content": "yes"}}])
     )
 
-    # Keep the actual final play, including its cross-host completion condition.
+    # Keep the real host role import and its cross-host completion condition.
     record = tmp_path / "ownership.json"
     owned = {"installed": False, "ids": {"domain": "vm"}}
     record.write_text(json.dumps(owned))
-    close = yaml.safe_load((ansible / "provision.yaml").read_text())[-1]
-    close.pop("vars_files")
-    close["tasks"][0]["become"] = False
-    close["vars"] = {"owned": owned, "ownership_file": str(record)}
+    plays = yaml.safe_load((ansible / "provision.yaml").read_text())
+    completion = next(
+        task
+        for play in plays
+        if play["hosts"] == "localhost"
+        for task in play["tasks"]
+        if task.get("ansible.builtin.import_role", {}).get("tasks_from") == "installed"
+    )
+    close = {
+        "hosts": "localhost",
+        "gather_facts": False,
+        "vars": {"owned": owned, "ownership_file": str(record)},
+        "tasks": [{**completion, "become": False}],
+    }
     guest = {
         "hosts": "agent_guest",
         "gather_facts": False,

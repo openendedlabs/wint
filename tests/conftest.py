@@ -13,13 +13,13 @@ def settings():
     values = {
         "agent": dict(
             name="River Finch",
-            nickname="Riv",
+            nickname="Brook",
             email="riv@example.org",
             phone_number="+15555550123",
             signup_birthdate="Jan 2, 1990",
             signup_gender_preferences='"agender", then "non-binary"',
         ),
-        "owner": dict(name="Sample Owner", email="owner@example.net", managed_domain="example.org"),
+        "owner": dict(name="Sample Owner", email="owner@example.net", managed_domain="managed.example"),
         "vault": dict(owner_managed_folder="owner-secrets", self_managed_folder="self-secrets"),
         "deployment": dict(
             owner_user="owner",

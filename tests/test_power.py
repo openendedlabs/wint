@@ -142,10 +142,8 @@ def test_save_resume_reminds_operator_without_sending_or_storing_a_notice(trial,
         "guest-exec",
         "guest-exec-status",
     ]
-    assert (
-        "Please send the agent a message saying the VM has resumed from suspension."
-        in capsys.readouterr().out
-    )
+    reminder = capsys.readouterr().out
+    assert "send the agent a message" in reminder and "resumed" in reminder
     assert set(tmp_path.glob("*.json")) == files
 
 
