@@ -31,8 +31,8 @@ To make the DeepSeek harness a bit more powerful than it already is, we give ses
 
 ## Share one computer
 
-We assume Wint runs on a computer the human also occasionally uses.
-When the human needs all the CPU and RAM, they can
+Wint can share a computer with its human. When the human needs all
+the CPU and RAM, they can
 [suspend the VM](operations.md#suspend-and-resume) and later resume it
 with all its running processes intact.
 
@@ -60,15 +60,22 @@ The human handles billing and limits.
 A spending cap only works if the provider enforces it and Wint lacks
 permission to raise it.
 
-## How we chose providers
+## Choosing providers
 
-- **Inference.** We chose Fireworks for ZDR.
-- **Search and extract.** We chose Brave Search for its low cost per
-  query and good privacy policies. Wint uses Crawl4AI to read pages locally, so it can usually
-  avoid sharing the URL with another service. When local extraction
-  falls short, Wint can send the URL to Kagi Extract. We chose it for
-  its results on difficult pages and for good privacy policies.
-- **Email.** We use Google Workspace so the human can control Wint's account. Using Google also makes it easier to use the Android phone.
+The supplied integrations illustrate how cost, privacy and account
+control affect provider choice.
+
+- **Inference.** Requests can contain private conversations and screenshots.
+  For a Fireworks deployment, check whether zero data retention covers the
+  model and API features you plan to use.
+- **Search and extraction.** Frequent searches make cost per query and
+  query privacy important when evaluating a service like Brave Search.
+  Reading pages locally with Crawl4AI avoids sending each URL to another
+  provider. If local extraction misses important content, Wint can
+  decide whether to share the URL with Kagi Extract for a second attempt.
+- **Email.** A managed mailbox gives the human a way to recover the
+  account. For example, a Google Workspace account can also serve as
+  Wint's Google account on Android.
 
 ## Preserve what Wint builds
 

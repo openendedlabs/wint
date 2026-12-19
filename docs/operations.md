@@ -1,12 +1,26 @@
 # Operations
 
+The commands below are examples. Substitute values from your own
+`deployment.local.yaml` for these placeholders.
+
+| Placeholder | Configuration field |
+| --- | --- |
+| `VM_NAME` | `host.vm_name` |
+| `KEY_PATH` | `host.ssh_private_key` |
+| `GUEST_IP` | `network.guest_ip` |
+| `SESSION_NAME` | `deployment.session_name` |
+| `BACKUP_DIR` | `backup.destination` |
+
+The playbooks use `agent-vm` in service names, commands and installation
+paths regardless of the VM name you choose.
+
 ## Prepare the accounts and phone
 
 Give Wint its own accounts. Invite it as a collaborator on projects you
 want to share. Keep billing and payment details under your control.
 
-1. Create a Gmail mailbox for Wint. We recommend Google Workspace so you
-   can administer the account. Enable two-step verification and generate
+1. Create a Gmail mailbox for Wint. For example, Google Workspace lets
+   you administer the account. Enable two-step verification and generate
    an app password for the email watcher (`GMAIL_APP_PASSWORD`).
 2. Set up a factory-reset Android phone with a SIM. Connect it to an
    isolated guest Wi-Fi network with internet access and sign in with
@@ -15,8 +29,8 @@ want to share. Keep billing and payment details under your control.
 3. Create a separate Bitwarden account for Wint using its email address.
    Create a Bitwarden organization and give Wint access to a shared vault.
    Set aside Wint's master password for `BITWARDEN_MASTER_PASSWORD`.
-4. We chose Fireworks, Brave Search and Kagi for their balance of quality
-   and privacy. Create accounts with all three and set spending limits.
+4. The supplied harness uses Fireworks, Brave Search and Kagi.
+   Create accounts with all three and set spending limits.
    Generate a Fireworks service account key with the Inference User role
    (`FIREWORKS_API_KEY`), a Brave Search API key (`BRAVE_API_KEY`) and
    a Kagi key for web extraction (`KAGI_API_KEY`).
@@ -30,8 +44,11 @@ Provisioning exports the runtime from that commit and records its hash in
 the welcome note.
 
 In the repository root, copy [deployment.example.yaml](../deployment.example.yaml)
-to `deployment.local.yaml` and fill the required fields. Git ignores both
-`deployment.local.yaml` and `.env`. Protect both files with mode 0600. Put
+to `deployment.local.yaml`. Fill the required fields and review every
+example value. Ansible reads the local file without inheriting missing
+settings from the example.
+
+Git ignores `deployment.local.yaml` and `.env`. Protect both files with mode 0600. Put
 the five credentials listed above in `.env`. Ansible parses it without shell
 evaluation. Keep debug and diff logging off.
 
@@ -42,16 +59,20 @@ evaluation. Keep debug and diff logging off.
 - Leave `deployment.repository_url` unset until the commit is public. To
   include links in the welcome note, set the HTTPS GitHub repository URL
   without a trailing slash before provisioning.
-- For older private inputs, add the owner login and model
-  section. Copy the new dated image URL, digest, 12 vCPUs and 250 GiB capacity
-  together from the example. Leave `activation.verified` false for installation.
+- Choose `host.memory_mib` (MiB), `host.vcpus` and `host.disk_gib` (GiB)
+  to fit the workload and leave resources for the host. Allow space for
+  the disk to grow to its full capacity and for a suspended VM's memory.
+- The installer requires `model.provider` to be `fireworks`. Choose a
+  `model.id` that supports screenshots and tool calls and is available
+  to your account. Set `activation.verified` to `false` for installation.
 - Use dedicated paths outside sync storage. Set `host.ssh_private_key` to an
   absolute path and `ssh_public_key_file` to that path plus `.pub`. A missing
   pair is generated without a passphrase. Load a protected existing P-384 key
   in an SSH agent first. Reserve the adjacent `.config` and `.known_hosts` files.
-- Use a dedicated VM directory such as `/var/lib/libvirt/images/agent-vm` and
-  separate backup destination such as `/var/lib/agent-vm-backups`. Budget for
-  three backups and one replacement on the same filesystem. A separate
+- Set `host.disk_dir` and `backup.destination` to separate, dedicated
+  directories, for example `/srv/example/guest` and `/srv/example/backups`.
+  Choose the daily, weekly and monthly schedules under `backup`. Budget
+  for three backups and one replacement on the same filesystem. A separate
   backup filesystem also needs temporary space on the working volume.
   Never point these settings at shared directories.
 - Set `phone.usb_serial` using `python3 host/discover.py`. Verify that
@@ -187,7 +208,7 @@ DSH. You can use this wording.
 > your understanding of the current situation.
 
 The helper reads the VM identity from `/etc/agent-vm/ownership.json`.
-The system libvirt service normally stores the memory image under
+Check the managed save location on your host, for example
 `/var/lib/libvirt/qemu/save/`. To list VMs with a managed save, run
 
 ```sh
@@ -281,7 +302,7 @@ the following commands, substituting your private destination.
 systemctl list-timers 'agent-vm-backup-*'
 sudo systemctl start agent-vm-backup@daily.service
 sudo journalctl -u agent-vm-backup@daily.service
-sudo python3 host/inspection.py /var/lib/agent-vm-backups/daily
+sudo python3 host/inspection.py BACKUP_DIR/daily
 ```
 
 The inspection command verifies the manifest and opens the disk read-only
@@ -290,7 +311,7 @@ is defined or booted. Exit promptly to release the backup rotation lock.
 
 Each copy also contains the domain, network and filter XML, NoCloud seed
 and SHA256 manifest. Keep them together for a deliberate return to service
-later. All three copies on one SSD share the risk of loss or drive failure.
+later. If all copies share a drive, a single drive failure can destroy them.
 
 ## Reset the deployment
 
