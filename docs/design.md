@@ -1,10 +1,7 @@
 # Wint's design principles
 
 We give Wint root access to its own Ubuntu VM so it can redesign the
-software that runs it. We're interested in what kind of agent harness
-Wint would build after living with its own design decisions for a year.
-
-DeepSeek harness is a good fit because it's "everything is a plugin" idea makes it easy for the agent to change the harness.
+software that runs it. DeepSeek harness is a good fit because it's "everything is a plugin" idea makes it easy for the agent to change the harness.
 
 ## Leave the design of the agent open
 
@@ -23,7 +20,7 @@ dedicated Android phone with a SIM. If we want to talk over a
 different channel, Wint can install the app, register an account and
 work out how to stay reachable.
 
-Thus, Wint's harness is as minimal as possible. It's basically stock DeepSeek harness, with a few exceptions.
+Thus Wint's harness is stock DeepSeek harness, with a few exceptions.
 
 For example, to ensure Wint can fulfill its two main responsibilities, which are to stay non-idle and to respond immediately to its primary human, we help it a bit by providing two bootstrap programs that wake Wint when it is idle and forwards the primary user's emails to Wint. This is to ensure Wint doesn't struggle to fulfill its responsibilities immediately after being born. However, the intention is that these bootstrap programs are temporary and Wint would change them when it deems appropriate.
 
