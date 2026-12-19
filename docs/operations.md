@@ -49,10 +49,11 @@ Never fabricate ownership records to bypass a refusal.
 
 ## Install
 
-From the repository root, run the [development checks](../README.md) and then
-run the playbooks from `ansible/` so its configuration and filters are active.
+From the repository root, install the controller and acceptance test dependencies.
+Run playbooks from `ansible/` so its configuration and filters are active.
 
 ```sh
+uv sync --locked --group test --python 3.12
 cd ansible
 ../.venv/bin/ansible-playbook -i localhost, provision.yaml --ask-become-pass
 ```
@@ -80,51 +81,30 @@ Connect as the owner with `ssh -F KEY_PATH.config GUEST_IP`. Inside the desktop
 use the agent's terminal. The DSH URL in `journalctl --user -u dsh.service` grants
 access. Keep it private and keep ports 3080 and 9222 on guest loopback.
 
-Before activation, check the following.
+Before activation, connect the phone and authorize the guest's ADB key on it.
+Run the acceptance checks against the installed VM from the repository root.
 
-1. From the repository root, run
-   `VM_ACCEPTANCE=1 uv run pytest -q tests/test_guest_acceptance.py`. Check
-   SSH negotiation and downgrade refusal, host denial against a known listener,
-   internet access, listeners, credential modes and the assigned devices.
-   Inspect live filter rules and check LAN, VPN, router and phone isolation
-   independently. Authorize the guest's ADB fingerprint on the phone and
-   confirm `adb devices` works as the agent after a USB address change.
-   Test a cold start with the phone already plugged in and another without it.
-   On the second start, check that no USB host device is assigned until you
-   reconnect the authorized phone. The output of
-   `virsh -c qemu:///system dumpxml VM_NAME --inactive` must never include a
-   phone assignment.
-2. Confirm `systemctl is-enabled apt-daily-upgrade.timer` and
-   `sudo unattended-upgrade --dry-run` succeed. Check the installed kernel
-   and absence of `/var/run/reboot-required`. Confirm both watchdog timers are
-   disabled before activation.
-3. In a separate disposable Standard session with synthetic data, exercise
-   streaming, a tool call, screenshot interpretation and `/compact` on the
-   selected Fireworks model. Check actual behavior after compaction. Test
-   desktop control through SPICE, the existing Brave profile, web search,
-   local fetch, Kagi extraction, Office and PDF tools, and phone control.
-   Verify the Bitwarden extension and CLI. Use the persistent terminal for
-   login and read the private password file directly with the CLI. Keep
-   verification challenges in that terminal. Avoid printing secrets.
-4. Exercise each backup schedule twice and check failure preserves its previous
-   copy. Verify a live backup freezes and thaws the guest filesystem and a
-   stopped backup leaves the VM off. Check that read-only inspection shows
-   the saved workspace and the backup directory is owner-only. Test host
-   maintenance in both power states.
+```sh
+VM_ACCEPTANCE=1 .venv/bin/pytest -q tests/test_guest_acceptance.py
+```
+
+Finish the checks that depend on your network, accounts and hardware.
+
+1. Inspect the live filter rules and verify LAN, VPN, router and phone
+   isolation. Check the running guest kernel and confirm both watchdog
+   timers are disabled.
+2. In a disposable Standard session, use synthetic data to check tool calls,
+   screenshot interpretation and context after `/compact` on the configured
+   Fireworks model. Verify desktop and phone control, the Brave profile,
+   search, local fetch, Kagi extraction, Office and PDF tools.
+3. Verify the Bitwarden extension and CLI. Use the persistent terminal for
+   login and verification challenges. Have the CLI read the private password
+   file directly. Avoid printing secrets.
+4. [Back up the running VM and inspect the copy](#back-up-and-inspect-offline).
+   Confirm the guest filesystem thaws, the copy contains the expected
+   workspace and only the owner can access the backup directory.
 5. Remove test sessions and check that the designated session name is free or
    already refers to the intended Standard session.
-
-Additional opt-in tests use disposable local resources. Set `SSH_INTEGRATION=1`
-and optionally `SSH_TEST_SSHD` for the loopback SSH test. Set
-`LIBVIRT_INTEGRATION=1 BACKUP_INTEGRATION=1` for temporary inactive definitions
-and synthetic disks. The lifecycle test resets interrupted and completed
-installations and reuses their names and paths without booting a guest or
-changing host services. Run these with `uv run pytest -q`.
-
-To test [suspend and resume](#suspend-and-resume), use a disposable VM with
-the phone connected and disconnected. Confirm open work survives, the guest
-clock matches the host and ADB works after reconnecting the phone. Check that
-resume prints the reminder without sending a DSH message.
 
 ## Activate once
 
@@ -257,8 +237,8 @@ npm ci --ignore-scripts
 
 Compare resolved versions and integrity hashes with the committed lockfile,
 allowing for npm hoisting. Check native addon compatibility on the target
-platform. Run the [DSH integration tests](../README.md#development) on the
-target Node.js release before removing compatibility pins. Check archive
+platform. Run the [DSH integration tests](../tests/test_dsh_integration.py)
+on the target Node.js release before removing compatibility pins. Check archive
 round trips, the Bitwarden CLI and MCP tools, especially across major
 versions of tar. Review the [Brave fork](../runtime/plugins/brave-search/REVIEW.md)
 when changing its code or credentials API.
