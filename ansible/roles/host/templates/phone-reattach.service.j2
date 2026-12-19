@@ -10,7 +10,8 @@ StartLimitBurst=10
 [Service]
 Type=oneshot
 ExecStartPre=/usr/bin/udevadm settle --timeout=10
-ExecStart=/usr/bin/python3 /usr/local/lib/agent-vm/phone/reattach-phone.py
+# Serialize USB and startup events with suspend and resume.
+ExecStart=/usr/bin/flock -x /etc/agent-vm/phone.json /usr/bin/python3 /usr/local/lib/agent-vm/phone/reattach-phone.py
 Restart=on-failure
 RestartSec=2
 UMask=0077

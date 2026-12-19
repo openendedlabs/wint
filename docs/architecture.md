@@ -32,6 +32,22 @@ The USB serial is reported by the device and can be spoofed. The phone needs
 its own isolated Wi-Fi and guest ADB authorization. The VM filter cannot
 protect the phone's separate network path.
 
+The [power helper](../host/power.py) serializes temporary stops with phone
+events and disk backups. It detaches the live phone before a libvirt managed
+save. Libvirt owns the saved image. The helper selects the installed domain
+from the ownership record, verifies the saved XML against its UUID and checks
+for unexpected host devices. It requires libvirt to report a restored VM
+before synchronizing the guest clock through QEMU Guest Agent to within one
+second of host time. This checks how libvirt started the domain. It cannot
+detect a later reboot inside the guest.
+
+The helper runs the existing phone reconciler and checks ADB using the
+guest account configured in `phone.json`. It prints a reminder for the
+operator to message the agent manually. The helper has no DSH dependency
+and keeps no separate suspension or retry record. Libvirt's
+`running (restored)` state allows the operator to repeat clock and phone
+recovery after an interruption.
+
 The owner and Ansible use the same dedicated P-384 key. NoCloud generates a
 P-384 host key in the guest. The controller reads the public key through QEMU
 Guest Agent before enforcing strict SSH verification. The client offers only

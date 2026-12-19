@@ -72,10 +72,13 @@
     - {src: discover.py, dest: /usr/local/lib/agent-vm/phone/discover.py}
     - {src: reattach-phone.py, dest: /usr/local/lib/agent-vm/phone/reattach-phone.py}
     - {src: backup.py, dest: /usr/local/sbin/agent-vm-backup}
+    - {src: power.py, dest: /usr/local/sbin/agent-vm-power}
 
-- name: Record the sole authorized USB identity
+- name: Record the authorized USB identity and guest account for ADB
   ansible.builtin.copy:
-    content: "{{ {'vm_uuid': owned.ids.domain, 'usb_serial': settings.phone.usb_serial} | to_nice_json }}"
+    content: >-
+      {{ {'vm_uuid': owned.ids.domain, 'usb_serial': settings.phone.usb_serial,
+          'unix_user': settings.deployment.unix_user} | to_nice_json }}
     dest: /etc/agent-vm/phone.json
     mode: '0600'
 

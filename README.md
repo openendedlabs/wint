@@ -75,8 +75,10 @@ and [example configuration](deployment.example.yaml). Provisioning and
 activation are separate steps. In between, you can
 [check isolation and test the tools](docs/operations.md#access-and-acceptance).
 
-Use ordinary shutdown until the [suspend and resume trials](docs/suspend-trials.md)
-are complete.
+For a [temporary stop](docs/operations.md#suspend-and-resume), use
+`sudo agent-vm-power suspend` and later `sudo agent-vm-power resume`
+on the host. The resume command reminds you to message the agent manually.
+Use ordinary shutdown for maintenance.
 
 ## Development
 

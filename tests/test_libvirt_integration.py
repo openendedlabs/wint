@@ -50,8 +50,19 @@ def disposable(settings, tmp_path):
         for t in yaml.safe_load(configure.read_text())
         if t.get("name") == "Install the host programs with their deployment identity"
     )
-    helper["loop"] = [{"src": "backup.py", "dest": str(tmp_path / "backup-helper")}]
-    configure.write_text(yaml.safe_dump([*selected, helper]))
+    helpers = {"backup.py": "backup-helper", "power.py": "power-helper"}
+    helper["loop"] = [
+        {"src": item["src"], "dest": str(tmp_path / helpers[item["src"]])}
+        for item in helper["loop"]
+        if item["src"] in helpers
+    ]
+    phone = next(
+        task
+        for task in yaml.safe_load(configure.read_text())
+        if task.get("ansible.builtin.copy", {}).get("dest") == "/etc/agent-vm/phone.json"
+    )
+    phone["ansible.builtin.copy"]["dest"] = str(tmp_path / "etc/phone.json")
+    configure.write_text(yaml.safe_dump([*selected, helper, phone]))
     teardown = tasks / "teardown.yaml"
     reset = []
     for task in yaml.safe_load(teardown.read_text()):
@@ -97,7 +108,7 @@ def disposable(settings, tmp_path):
                             **yaml.safe_load((ROOT / "ansible/vars/ssh.yaml").read_text()),
                             "ownership_file": str(record),
                             "host_files": [str(disk_dir / path) for path in ("disk.qcow2", "seed.iso")]
-                            + [str(tmp_path / "backup-helper")],
+                            + [str(tmp_path / path) for path in (*helpers.values(), "etc/phone.json")],
                             "protected_cidrs": protected,
                             "answer": answer,
                         },
@@ -221,10 +232,16 @@ def test_reset_interrupted_then_completed_install(disposable, tmp_path):
     config = tmp_path / "key.config"
     helper = tmp_path / "backup-helper"
     assert helper.read_text().splitlines()[2:] == (ROOT / "host/backup.py").read_text().splitlines()[1:]
+    power = tmp_path / "power-helper"
+    assert power.read_text().splitlines()[2:] == (ROOT / "host/power.py").read_text().splitlines()[1:]
+    phone_config = record.with_name("phone.json")
+    assert json.loads(phone_config.read_text()) == dict(
+        vm_uuid=completed["ids"]["domain"], unix_user="river", usb_serial="SYNTHETIC123"
+    )
     assert config.exists()
     seed.unlink()  # retry a partially completed reset
     apply("teardown")
-    assert not any(path.exists() for path in (disk, config, helper, record))
+    assert not any(path.exists() for path in (disk, config, helper, power, record, phone_config))
     apply("teardown")
     apply(*install)
     assert inspect()[2][0] != completed["ids"]["domain"]

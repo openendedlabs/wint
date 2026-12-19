@@ -14,6 +14,7 @@ host_files:
   - /etc/systemd/system/agent-vm-backup-weekly.timer
   - /etc/systemd/system/agent-vm-backup-monthly.timer
   - /usr/local/sbin/agent-vm-backup
+  - /usr/local/sbin/agent-vm-power
   - /usr/local/lib/agent-vm/phone/discover.py
   - /usr/local/lib/agent-vm/phone/reattach-phone.py
   - /etc/agent-vm/backup.json

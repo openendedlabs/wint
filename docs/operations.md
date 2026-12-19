@@ -120,6 +120,11 @@ and synthetic disks. The lifecycle test resets interrupted and completed
 installations and reuses their names and paths without booting a guest or
 changing host services. Run these with `uv run pytest -q`.
 
+To test [suspend and resume](#suspend-and-resume), use a disposable VM with
+the phone connected and disconnected. Confirm open work survives, the guest
+clock matches the host and ADB works after reconnecting the phone. Check that
+resume prints the reminder without sending a DSH message.
+
 ## Activate once
 
 After acceptance set `activation.verified: true` in the private file. From
@@ -149,13 +154,69 @@ systemctl --user disable --now agent-email.timer
 systemctl --user daemon-reload
 ```
 
+## Suspend and resume
+
+Provisioning installs the helper on the host. For an existing installation,
+run the [host maintenance playbook](#maintain-the-host) once to install it.
+Allow enough free space for the guest's RAM on the libvirt save filesystem.
+Keep the save private. It contains credentials and is separate from disk backups.
+
+To free the host's RAM and CPUs while preserving a running desktop, run
+
+```sh
+sudo agent-vm-power suspend
+```
+
+Wait for confirmation before restarting the host. Leave the phone plugged
+in if convenient. A scheduled backup can still copy the disk while saved.
+When ready, including after a host restart, run
+
+```sh
+sudo agent-vm-power resume
+```
+
+After a successful resume, **send the agent a message** in the conversation
+you want to continue. The command prints a reminder and sends nothing to
+DSH. You can use this wording.
+
+> The VM has resumed from suspension. While suspended, your execution was
+> paused, but time continued to pass in the outside world. This may affect
+> your understanding of the current situation.
+
+The helper reads the VM identity from `/etc/agent-vm/ownership.json`.
+The system libvirt service normally stores the memory image under
+`/var/lib/libvirt/qemu/save/`. To list VMs with a managed save, run
+
+```sh
+virsh -c qemu:///system list --all --with-managed-save
+```
+
+Use the helper for both steps. Starting a saved VM with virt-manager or
+`virsh start` bypasses the helper's clock correction and reminder. The
+helper starts the dedicated network if necessary, confirms libvirt reports
+a restored VM, synchronizes its clock and reattaches the phone if present.
+Unlock the phone and approve the guest ADB key if prompted. An ADB warning
+leaves the VM usable. Check `adb devices` as the desktop user and retry
+phone discovery if needed.
+
+If a backup or inspection holds the lock, retry after it finishes. If clock
+correction fails, leave the guest running and repeat the resume command.
+While libvirt reports `running (restored)`, the helper can repeat clock and
+phone checks without starting the VM again. It prints the reminder again
+even if you already sent the message.
+
+If the saved image is missing or incompatible, or libvirt cannot confirm
+a restore, inspect `virsh -c qemu:///system domstate VM_NAME --reason`.
+Preserve the disk and any managed save for inspection. The helper never
+deletes a save to force a cold boot. Cold booting loses in-memory work.
+
 ## Maintain the host
 
 Use `virsh -c qemu:///system shutdown VM_NAME` for maintenance and wait for
 `virsh -c qemu:///system domstate VM_NAME` to report shut off. To start
-deliberately use `virsh -c qemu:///system start VM_NAME`. Ordinary shutdown
-discards running processes. The [temporary stop trials](suspend-trials.md)
-are still pending.
+after a clean shutdown use `virsh -c qemu:///system start VM_NAME`.
+Ordinary shutdown discards running processes. Resume a saved VM and shut
+it down cleanly before changing virtual hardware or updating the hypervisor.
 
 From `ansible/`, run the host playbook after changing hardware, network
 policy, phone handling, backup schedules or host programs.
