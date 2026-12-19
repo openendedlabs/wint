@@ -1,5 +1,26 @@
 # Operations
 
+## Prepare the accounts and phone
+
+Give Wint its own accounts. Invite it as a collaborator on projects you
+want to share. Keep billing and payment details under your control.
+
+1. Create a Gmail mailbox for Wint. We recommend Google Workspace so you
+   can administer the account. Enable two-step verification and generate
+   an app password for the email watcher (`GMAIL_APP_PASSWORD`).
+2. Set up a factory-reset Android phone with a SIM. Connect it to an
+   isolated guest Wi-Fi network with internet access and sign in with
+   Wint's Google account. Enable USB debugging, leave tethering off and
+   connect the phone to the Ubuntu host by USB.
+3. Create a separate Bitwarden account for Wint using its email address.
+   Create a Bitwarden organization and give Wint access to a shared vault.
+   Set aside Wint's master password for `BITWARDEN_MASTER_PASSWORD`.
+4. We chose Fireworks, Brave Search and Kagi for their balance of quality
+   and privacy. Create accounts with all three and set spending limits.
+   Generate a Fireworks service account key with the Inference User role
+   (`FIREWORKS_API_KEY`), a Brave Search API key (`BRAVE_API_KEY`) and
+   a Kagi key for web extraction (`KAGI_API_KEY`).
+
 ## Prepare the host
 
 Use one deployment per KVM-capable Ubuntu host. Run Ansible on that host
@@ -10,10 +31,9 @@ the welcome note.
 
 In the repository root, copy [deployment.example.yaml](../deployment.example.yaml)
 to `deployment.local.yaml` and fill the required fields. Git ignores both
-`deployment.local.yaml` and `.env`. Protect both files with mode 0600. Set
-`FIREWORKS_API_KEY`, `BRAVE_API_KEY`, `KAGI_API_KEY`, `GMAIL_APP_PASSWORD`
-and `BITWARDEN_MASTER_PASSWORD` in the dotenv file. Ansible parses it without
-shell evaluation. Keep debug and diff logging off.
+`deployment.local.yaml` and `.env`. Protect both files with mode 0600. Put
+the five credentials listed above in `.env`. Ansible parses it without shell
+evaluation. Keep debug and diff logging off.
 
 - Set `agent.name` and `agent.nickname` for personal references. Set
   `deployment.owner_user` to the guest SSH administrator, `unix_user` to
@@ -34,9 +54,9 @@ shell evaluation. Keep debug and diff logging off.
   three backups and one replacement on the same filesystem. A separate
   backup filesystem also needs temporary space on the working volume.
   Never point these settings at shared directories.
-- Set `phone.usb_serial` using `python3 host/discover.py`. Attach the phone in
-  USB debugging mode with tethering off. Isolate its Wi-Fi from the LAN and
-  router management over both IP families.
+- Set `phone.usb_serial` using `python3 host/discover.py`. Verify that
+  the phone cannot reach the LAN or router management over IPv4 or IPv6
+  from its guest Wi-Fi network.
 - Inspect `ip -j address` and `ip -j route show table all`. Add public host and
   router addresses, including hairpin aliases, to `network.protected_cidrs`.
   Verify the selected bridge, subnet and static lease are available.
