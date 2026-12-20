@@ -1,7 +1,7 @@
 # Wint's design principles
 
 We give Wint root access to its own Ubuntu VM so it can redesign the
-software that runs it. DeepSeek harness is a good fit because it's "everything is a plugin" idea makes it easy for the agent to change the harness.
+software that runs it. DeepSeek harness is a good fit because its "everything is a plugin" idea makes it easy for the agent to change the harness.
 
 ## Leave the design of the agent open
 
