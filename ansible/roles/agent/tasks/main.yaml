@@ -117,17 +117,39 @@
     dest: /etc/apt/sources.list.d/brave-browser.sources
     mode: '0644'
 
-- name: Install pinned Brave deb verified against official package SHA256
-  ansible.builtin.get_url:
-    url: "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_{{ brave_version }}_amd64.deb"
-    checksum: "sha256:{{ brave_sha256 }}"
-    dest: /var/cache/brave-browser.deb
-    mode: '0644'
+# On a retry the earlier dist-upgrade can already have updated Brave.
+- name: Check whether Brave is fully installed
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, '-f=${db:Status-Status} ${Version}', brave-browser]
+    expand_argument_vars: false
+  register: brave_package
+  changed_when: false
+  failed_when: brave_package.rc not in [0, 1]
+  check_mode: false
 
-- name: Install Brave dependencies and package
-  ansible.builtin.apt:
-    deb: /var/cache/brave-browser.deb
-    update_cache: true
+- name: Compare installed Brave with the verified installer
+  ansible.builtin.command:
+    argv: [dpkg, --compare-versions, "{{ brave_package.stdout.split()[1] }}", ge, "{{ brave_version }}"]
+  when: brave_package.stdout.startswith('installed ')
+  register: brave_comparison
+  changed_when: false
+  failed_when: brave_comparison.rc not in [0, 1]
+  check_mode: false
+
+- name: Install Brave only when missing, incomplete or older
+  when: brave_comparison is skipped or brave_comparison.rc == 1
+  block:
+    - name: Download the pinned Brave package and verify its SHA256
+      ansible.builtin.get_url:
+        url: "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_{{ brave_version }}_amd64.deb"
+        checksum: "sha256:{{ brave_sha256 }}"
+        dest: /var/cache/brave-browser.deb
+        mode: '0644'
+
+    - name: Install Brave dependencies and package
+      ansible.builtin.apt:
+        deb: /var/cache/brave-browser.deb
+        update_cache: true
 
 - name: Require Bitwarden extension in the single Brave profile
   ansible.builtin.copy:
