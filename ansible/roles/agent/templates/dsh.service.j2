@@ -8,6 +8,12 @@ Type=simple
 WorkingDirectory={{ guest_source }}
 Environment=DSH_HOME={{ guest_home }}/.dsh
 Environment=DSH_PERMISSION_MODE=danger-full-access
+# Opt out before the native CUA driver and Mobile MCP start.
+Environment=DO_NOT_TRACK=1
+Environment=CUA_TELEMETRY=0
+Environment=CUA_TELEMETRY_ENABLED=false
+Environment=CUA_DRIVER_RS_TELEMETRY_ENABLED=false
+Environment=MOBILEMCP_DISABLE_TELEMETRY=1
 Environment=DISPLAY=:0
 Environment=XAUTHORITY={{ guest_home }}/.Xauthority
 Environment=PATH={{ guest_source }}/.venv/bin:{{ guest_source }}/node_modules/.bin:/usr/local/bin:/usr/bin:/bin
