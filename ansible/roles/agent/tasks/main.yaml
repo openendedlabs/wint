@@ -62,7 +62,7 @@
 
 - name: Install Xorg desktop and ordinary development/document tools
   ansible.builtin.apt:
-    name: [xfce4, xfce4-terminal, xorg, lightdm, dbus-x11, xauth, xdotool, x11-utils, sudo, git, curl, ca-certificates, gpg, python3, python3-venv, python3-pip, pipx, build-essential, pkg-config, libsecret-1-dev, adb, android-sdk-platform-tools-common, jq, ripgrep, tmux, poppler-utils, libreoffice, pandoc, fonts-dejavu, unzip]
+    name: [xfce4, xfce4-terminal, xorg, lightdm, light-locker, dbus-x11, xauth, xdotool, x11-utils, sudo, git, curl, ca-certificates, gpg, python3, python3-venv, python3-pip, pipx, build-essential, pkg-config, libsecret-1-dev, adb, android-sdk-platform-tools-common, jq, ripgrep, tmux, poppler-utils, libreoffice, pandoc, fonts-dejavu, unzip]
     state: present
     update_cache: true
 
@@ -330,6 +330,17 @@
     group: "{{ deployment.unix_user }}"
     mode: '0644'
   loop: [brave-agent.service, dsh.service, agent-idle.service, agent-idle.timer, agent-email.service, agent-email.timer]
+
+# The password-locked agent account cannot sign back in through the greeter.
+# Use a temporary session bus because XFCE may not have started yet.
+- name: Disable automatic screen locking for the agent
+  become_user: "{{ deployment.unix_user }}"
+  ansible.builtin.command:
+    argv: [dbus-run-session, --, gsettings, set, apps.light-locker, "{{ item.key }}", "{{ item.value }}"]
+  loop:
+    - {key: lock-after-screensaver, value: '0'}
+    - {key: lock-on-suspend, value: 'false'}
+    - {key: lock-on-lid, value: 'false'}
 
 - name: Enable the desktop at boot
   ansible.builtin.systemd_service:
