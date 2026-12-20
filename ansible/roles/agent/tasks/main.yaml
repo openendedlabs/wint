@@ -184,12 +184,14 @@
   block:
     - name: Allocate archive outside the checkout
       delegate_to: localhost
+      connection: local
       become: false
       ansible.builtin.tempfile:
         state: file
       register: archive
     - name: Export the recorded runtime tree
       delegate_to: localhost
+      connection: local
       become: false
       ansible.builtin.command:
         argv: [git, -C, "{{ source_root }}", archive, -o, "{{ archive.path }}", "{{ installation_commit }}:runtime"]
@@ -202,6 +204,7 @@
   always:
     - name: Discard controller staging file
       delegate_to: localhost
+      connection: local
       become: false
       ansible.builtin.file:
         path: "{{ archive.path }}"
