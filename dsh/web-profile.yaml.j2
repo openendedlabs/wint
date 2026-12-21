@@ -7,7 +7,7 @@
       'apiKeyEnv': 'FIREWORKS_API_KEY',
       'api': 'anthropic-messages',
       'baseURL': 'https://api.fireworks.ai/inference',
-      'compat': {'supportsMessageThreads': false},
+      'compat': {'supportsMessageThreads': false, 'allowEmptySignature': true},
       'reasoning': 'high',
       'models': [{
         'id': settings.model.id, 'input': ['text', 'image'],

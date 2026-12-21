@@ -73,9 +73,20 @@ class ScriptedInference(BaseHTTPRequestHandler):
                     "usage": {"input_tokens": 1, "output_tokens": 0},
                 },
             },
-            {"type": "content_block_start", "index": 0, "content_block": block},
-            {"type": "content_block_delta", "index": 0, "delta": delta},
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "thinking", "thinking": ""},
+            },
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "thinking_delta", "thinking": "Synthetic reasoning"},
+            },
             {"type": "content_block_stop", "index": 0},
+            {"type": "content_block_start", "index": 1, "content_block": block},
+            {"type": "content_block_delta", "index": 1, "delta": delta},
+            {"type": "content_block_stop", "index": 1},
             {
                 "type": "message_delta",
                 "delta": {"stop_reason": "tool_use" if tool else "end_turn", "stop_sequence": None},
@@ -278,6 +289,10 @@ def test_messages_stream_tool_inline_image_and_compaction(running_dsh, settings)
 
     posts = ScriptedInference.posts
     wait_for(lambda: len(posts) >= 2 and settled())
+    # Fireworks returns unsigned thinking. It must keep its type on the next request.
+    replay = next(msg["content"] for msg in posts[1][1]["messages"] if msg["role"] == "assistant")
+    assert [block["type"] for block in replay] == ["thinking", "tool_use"]
+    assert replay[0]["thinking"] == "Synthetic reasoning"
     results = [
         p
         for msg in posts[1][1]["messages"]
