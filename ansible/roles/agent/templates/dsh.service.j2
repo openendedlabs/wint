@@ -8,6 +8,7 @@ Type=simple
 WorkingDirectory={{ guest_source }}
 Environment=DSH_HOME={{ guest_home }}/.dsh
 Environment=DSH_PERMISSION_MODE=danger-full-access
+Environment=DSH_TELEMETRY_DISABLED=1
 # Opt out before the native CUA driver and Mobile MCP start.
 Environment=DO_NOT_TRACK=1
 Environment=CUA_TELEMETRY=0
